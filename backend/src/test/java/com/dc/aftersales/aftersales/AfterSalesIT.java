@@ -7,11 +7,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.dc.aftersales.common.ApiProblem;
+import com.dc.aftersales.identity.SecurityConfig;
+import com.dc.aftersales.identity.UserMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +29,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -47,13 +49,14 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 @ActiveProfiles("e2e")
 class AfterSalesIT {
-    private static final String PASSWORD = UUID.randomUUID().toString();
+    private static final String PASSWORD = "123456";
     private static final String ROOT = "/api/v1";
     private static final String BODY = """
             {"orderItemId":10011,"reasonCode":"NOT_NEEDED","remark":"demo"}
             """;
 
     @Autowired MockMvc mvc;
+    @Autowired UserMapper users;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate sql;
     @Autowired AfterSaleService cases;
@@ -92,7 +95,6 @@ class AfterSalesIT {
             registry.add("spring.datasource.username", db::getUsername);
             registry.add("spring.datasource.password", db::getPassword);
         }
-        registry.add("DEMO_PASSWORD", () -> PASSWORD);
     }
 
     @BeforeEach
@@ -135,6 +137,19 @@ class AfterSalesIT {
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COMMENT=''
                 """, Long.class));
+    }
+
+    @Test
+    void defaultDemoAccountsAreDisabledOutsideDevOrE2e() {
+        SecurityConfig security = new SecurityConfig();
+        MockEnvironment production = new MockEnvironment();
+        production.setActiveProfiles("prod");
+        MockEnvironment dev = new MockEnvironment();
+        dev.setActiveProfiles("dev");
+        for (String username : List.of("a1", "a2", "s1", "s2")) {
+            assertFalse(security.users(users, production).loadUserByUsername(username).isEnabled());
+            assertTrue(security.users(users, dev).loadUserByUsername(username).isEnabled());
+        }
     }
 
     @Test

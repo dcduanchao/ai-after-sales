@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.util.UUID;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.Authentication;
@@ -20,13 +22,17 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration
 public class SecurityConfig {
+    // Fixed public demo fixture from mysql57.sql; never accept it in a non-demo profile.
+    private static final String DEMO_PASSWORD_HASH = "$2a$10$9RSQxq5JkxeGWvOXIxs46u8qdtn3mceEE0K8tydFjD8AdCx83dCba";
     @Bean
-    UserDetailsService users(UserMapper users) {
+    public UserDetailsService users(UserMapper users, Environment environment) {
+        boolean demoProfile = environment.acceptsProfiles(Profiles.of("dev", "e2e"));
         return username -> {
             UserRow row = users.byUsername(username);
             if (row == null) throw new UsernameNotFoundException("Unknown user");
             return User.withUsername(row.getUsername()).password(row.getPasswordHash())
-                    .disabled(!Boolean.TRUE.equals(row.getEnabled()))
+                    .disabled(!Boolean.TRUE.equals(row.getEnabled())
+                            || (!demoProfile && DEMO_PASSWORD_HASH.equals(row.getPasswordHash())))
                     .roles(users.roles(row.getId()).toArray(String[]::new)).build();
         };
     }

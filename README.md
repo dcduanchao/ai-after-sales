@@ -31,13 +31,26 @@ CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 | `DB_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`；远程数据库改主机、端口或库名 |
 | `MYSQL_USER` | 此专用库的账号 |
 | `MYSQL_PASSWORD` | 该账号的密码 |
-| `DEMO_PASSWORD` | 仅供已导入但未启用的本地演示账号设置口令，至少 8 字符、最多 72 UTF-8 字节 |
 
 共享配置只含主类、模块和 `dev` profile。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
 
 ### 4. 演示和测试
 
-用本地演示密码登录 `a1`，从订单 **1001** 提交售后；再用店铺 A 客服 `s1` 审批。刷新工单，状态从待退款变成已退款。`a2` 只能查自己的 **1002**；`s2` 不能审批店铺 A。`1003` 用于演示超期。SQL 初始化 2 家店铺、4 个禁用账号及其角色、3 张订单及明细，不预置工单或退款。首次启动 `dev` 用本机的 `DEMO_PASSWORD` 启用待设置口令的账号，不覆盖已有账号或口令，也不会补建订单。若之前只建过表，需要演示时请用新的专用空库执行上述带种子的初始化，别在已有业务库重跑全量脚本。
+用演示密码 `123456` 登录 `a1`，从订单 **1001** 提交售后；再用店铺 A 客服 `s1` 审批。刷新工单，状态从待退款变成已退款。`a2` 只能查自己的 **1002**；`s2` 不能审批店铺 A。`1003` 用于演示超期。SQL 初始化 2 家店铺、4 个演示账号及其角色、3 张订单及明细，不预置工单或退款。新导入的 `a1`、`a2`、`s1`、`s2` 密码均为 `123456`，无需额外配置。应用只在 `dev` / `e2e` 允许这批默认密码账号登录；不要将演示环境暴露到公网。若之前只建过表，需要演示时请用新的专用空库执行上述带种子的初始化，别在已有业务库重跑全量脚本。
+
+### 如果已经导入旧版演示账号
+
+不要重跑建表 SQL。如果这四个账号仍是旧版的禁用占位数据，只在**你的本地演示库**执行下方更新。它不会覆盖已经启用或已经有实际密码的账号，也不会改其他账号。
+
+```sql
+UPDATE app_user
+SET password_hash = '$2a$10$9RSQxq5JkxeGWvOXIxs46u8qdtn3mceEE0K8tydFjD8AdCx83dCba',
+    enabled = 1
+WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
+  AND (id, username) IN ((11, 'a1'), (12, 'a2'), (21, 's1'), (22, 's2'));
+```
+
+### 在 IDEA 运行测试
 
 - **规则单测：** 在 IDEA 打开 `RefundRulesTest` 并点击绿色运行箭头。
 - **真实 MySQL 集成测试：** 用 IDEA 新建专用空库 `after_sales_it`，不能使用日常演示库或业务库。在 `AfterSalesIT` 的临时运行配置设置 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD` 后运行；测试自行在该空库建表并清理测试记录。每次需新空测试库，或在确认无用且确认是自己的测试库后重置。未设置外部连接时，集成测试默认尝试 Testcontainers，需 Docker。

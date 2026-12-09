@@ -109,7 +109,7 @@ CREATE TABLE mock_refund_ledger (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='模拟退款网关台账';
 
 -- 可选演示数据：仅供专用空的开发库。要导入，见文件顶部的会话变量说明。
--- 设置后仍不会创建默认密码：账号先禁用，由 dev/e2e 用本地口令启用。
+-- 演示账号只在 dev/e2e 可登录，密码均为 123456；库内存储 BCrypt 哈希。
 SET @after_sales_demo_base = COALESCE(@after_sales_demo_now, CURRENT_TIMESTAMP(6));
 
 START TRANSACTION;
@@ -120,7 +120,7 @@ FROM (SELECT 1 AS id, '店铺 A' AS name UNION ALL SELECT 2, '店铺 B') d
 WHERE @after_sales_seed_demo = 1;
 
 INSERT INTO app_user (id, username, password_hash, enabled)
-SELECT d.id, d.username, '!DEMO_PASSWORD_PENDING!', FALSE
+SELECT d.id, d.username, '$2a$10$9RSQxq5JkxeGWvOXIxs46u8qdtn3mceEE0K8tydFjD8AdCx83dCba', TRUE
 FROM (
  SELECT 11 AS id, 'a1' AS username
  UNION ALL SELECT 12, 'a2'

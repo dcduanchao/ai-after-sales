@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Run the M1 API flow against a fresh, local dev instance."""
-import getpass
 import http.cookiejar
 import json
 import os
@@ -12,7 +11,7 @@ import urllib.request
 BASE = os.getenv("AFTER_SALES_URL", "http://127.0.0.1:8080").rstrip("/")
 if urllib.parse.urlsplit(BASE).hostname not in {"127.0.0.1", "localhost", "::1"}:
     raise SystemExit("Demo is restricted to a loopback application.")
-PASSWORD = os.getenv("DEMO_PASSWORD") or getpass.getpass("本地演示口令：")
+PASSWORD = "123456"
 
 class Browser:
     def __init__(self):
