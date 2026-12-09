@@ -15,6 +15,10 @@ public final class ApiProblem extends RuntimeException {
     public HttpStatus status() { return status; }
     public String code() { return code; }
 
+    public static ApiProblem unauthenticated() {
+        return new ApiProblem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "请重新登录");
+    }
+
     public static ApiProblem missing() {
         return new ApiProblem(HttpStatus.NOT_FOUND, "NOT_FOUND", "记录不存在");
     }

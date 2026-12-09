@@ -64,6 +64,24 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 - **真实 MySQL 集成测试：** 用 IDEA 新建专用空库 `after_sales_it`，不能使用日常演示库或业务库。在 `AfterSalesIT` 的临时运行配置设置 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD` 后运行；测试自行在该空库建表并清理测试记录。每次需新空测试库，或在确认无用且确认是自己的测试库后重置。未设置外部连接时，集成测试默认尝试 Testcontainers，需 Docker。
 - **打包：** 在 IDEA 的 Maven 窗口选根项目 **Lifecycle → package**。有 Docker 时直接选根项目 **verify** 可运行全部测试。
 
+## 后端包结构
+
+在 IDEA 打开 `backend/src/main/java/com/dc/aftersales`：
+
+```text
+controller  HTTP 接口、参数校验：AuthController、OrderController、AfterSaleController
+service     登录、订单、售后和退款事务：AuthService、OrderService、AfterSaleService
+dao         MyBatis-Plus Mapper 和查询 SQL：UserMapper、OrderMapper、AfterSaleMapper 等
+entity      数据库表映射：UserRow、CaseRow
+dto         跨层使用的业务数据：OrderView、AfterSaleCaseView、CurrentUser 等
+security    JWT 签发、验签、请求拦截和角色注解
+config      Spring MVC 拦截器注册
+worker      Outbox 模拟退款定时任务
+common      统一异常和错误响应
+```
+
+跟代码时先看 `Controller → Service → DAO`。例如查订单从 `OrderController` 进入，由 `OrderService` 校验归属，经 `OrderMapper` 查询，再返回 `OrderView`。表实体不直接作为 HTTP 响应。
+
 ## 数据访问和 SQL
 
 通用单表写入、查找用 MyBatis-Plus `BaseMapper`；范围查询、`FOR UPDATE`、审批条件更新、Outbox 与模拟网关台账使用参数化 Mapper SQL。事务仍在业务服务层。新 SQL 保持 MySQL 5.7 兼容，不使用 8.x 专有锁语法或窗口函数。日常开发默认 5.7.44，8.4 仅作兼容回归；已有 8.4 数据卷不可直接降级给 5.7 使用。

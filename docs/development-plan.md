@@ -14,7 +14,7 @@
 
 ## 2. 架构与代码目录
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用、按业务模块划包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
+JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用，按 `controller / service / dao / entity` 分包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
 
 ```mermaid
 flowchart LR
@@ -29,17 +29,16 @@ flowchart LR
     Worker --> Refund["模拟退款网关"]
 ```
 
-| 边界 | 代码职责 |
+| 业务边界 | 代码职责 |
 |---|---|
-| `identity` | 登录、角色、店铺与用户范围。JSON 登录签发 JWT，请求通过 Bearer 令牌认证 |
-| `order` | 订单归属、明细、签收状态、已付金额；先读种子数据 |
-| `aftersales` | 资格校验、确认、工单状态机、审批、退款记录、异步执行 |
-| `conversation` | 会话、消息、SSE、接管；保存用户可见的聊天记录 |
-| `knowledge` | 政策版本、摄取、索引、检索过滤和引用 |
-| `agent` | ChatClient、Advisor、Session Memory、意图识别、只读工具和回退 |
-| `common` | 错误响应、时间配置、追踪 ID 等横切能力；不放业务规则 |
+| 登录与授权 | JWT 签发、请求验签、用户角色和店铺范围 |
+| 订单 | 订单归属、明细、签收状态和已付金额 |
+| 售后 | 资格校验、工单状态机、人工审批和异步退款 |
+| 会话（后续） | 消息、SSE、人工接管；保存用户可见的聊天记录 |
+| 知识库（后续） | 政策版本、摄取、索引、检索过滤和引用 |
+| Agent（后续） | ChatClient、Advisor、Session Memory、意图识别、只读工具和回退 |
 
-每个模块内部用 `api / application / domain / infrastructure` 分层，跨模块只调公开应用服务，不直接访问对方 Mapper 或 Repository。业务代码不依赖 Spring AI；先复用 `my-ai-agent` 里已学过的模式，不把教学仓库整体作为依赖。
+上表是业务边界，不是包名。请求走 `controller → service → dao`，业务规则和事务留在 `service`，表映射放 `entity`，跨层数据用 `dto`。JWT、配置、异步任务与统一异常分别放 `security / config / worker / common`。业务代码不依赖 Spring AI；先复用 `my-ai-agent` 里已学过的模式，不把教学仓库整体作为依赖。
 
 ## 3. 状态、并发与退款规则
 

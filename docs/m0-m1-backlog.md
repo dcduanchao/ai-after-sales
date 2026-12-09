@@ -13,7 +13,7 @@ ai-after-sales/
 └── .github/workflows/ci.yml
 ```
 
-后端按 identity、order、aftersales、common 划分。使用 MyBatis-Plus Mapper，事务仍在服务层，行锁显式保留，Java 使用显式类型。M2 再引入 Spring AI 与会话。
+后端按 `controller / service / dao / entity` 分层；跨层数据放 `dto`，JWT、MVC 配置、定时任务和错误响应分别放 `security / config / worker / common`。使用 MyBatis-Plus Mapper，事务仍在服务层，行锁显式保留，Java 使用显式类型。M2 再引入 Spring AI 与会话。
 
 ## 提交顺序
 
