@@ -12,6 +12,11 @@ spring:
   sql:
     init:
       mode: never
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
   mvc:
     problemdetails:
       enabled: false

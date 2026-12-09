@@ -161,6 +161,16 @@ class AfterSalesIT {
     }
 
     @Test
+    void assistantPageUsesVersionedAssetsAndRevalidatesCachedCopies() throws Exception {
+        mvc.perform(get("/index.html")).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-1")));
+        mvc.perform(get("/app.js").queryParam("v", "assistant-1")).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("assistant-panel")));
+    }
+
+    @Test
     void browserEntryPointAndRealLoginThenRefund() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk());
         String buyer = login("a1");
