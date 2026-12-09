@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
+  <title>售后工作台 · ai-after-sales</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap bar">
+      <a href="/" class="brand">售后工作台<span>AI AFTER SALES</span></a>
+      <div class="bar"><span class="tag">M0–M1 模拟环境</span><button id="logout" type="button" class="secondary" hidden>退出</button></div>
+    </div>
+  </header>
+  <main class="wrap">
+    <p class="caption">业务演示 / 订单售后</p>
+    <h1>从申请到退款结果</h1>
+    <p class="intro">客户提交售后，客服审批，后台异步处理。退款仅用于演示，不会发起真实支付。</p>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <noscript><p class="notice">请在浏览器中启用 JavaScript 后再使用工作台。</p></noscript>
+
+    <section class="panel login" id="login-panel" hidden>
+      <h2>登录</h2>
+      <p class="muted">本地演示账号：客户 a1 / a2，客服 s1 / s2。密码使用启动应用时设置的演示密码。</p>
+      <form id="login-form">
+        <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">登录工作台</button>
+      </form>
+    </section>
+
+    <div id="identity" class="identity" hidden></div>
+
+    <div id="customer-panel" class="grid" hidden>
+      <section class="panel">
+        <h2>查订单</h2>
+        <p class="muted">演示订单 ID：1001、1002、1003。只能查看本人订单。</p>
+        <form id="order-form">
+          <label>订单 ID<input name="orderId" inputmode="numeric" pattern="[0-9]+" required value="1001"></label>
+          <button type="submit">查询订单</button>
+        </form>
+        <div id="order-result" aria-live="polite"></div>
+        <form id="apply-form" hidden>
+          <label>商品明细<select name="orderItemId" required></select></label>
+          <label>申请原因<select name="reasonCode" required>
+            <option value="NOT_NEEDED">不再需要</option>
+          </select></label>
+          <label>补充说明<textarea name="remark" rows="2" maxlength="500"></textarea></label>
+          <button type="submit">确认提交模拟售后</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="bar"><h2>我的工单</h2><button id="refresh-customer" class="secondary" type="button">刷新</button></div>
+        <p class="muted">审批通过后显示待退款；后台执行完成才显示已模拟退款。</p>
+        <div id="customer-cases"></div>
+      </section>
+    </div>
+
+    <section id="staff-panel" class="panel" hidden>
+      <div class="bar"><h2>本店工单</h2><button id="refresh-staff" class="secondary" type="button">刷新</button></div>
+      <p class="muted">只能处理授权店铺的工单。审批时使用页面展示的最新版本。</p>
+      <div id="staff-cases"></div>
+    </section>
+    <footer>ai-after-sales · 不连接 AI、向量库或支付服务</footer>
+  </main>
+</body>
+</html>
