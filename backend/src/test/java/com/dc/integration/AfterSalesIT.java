@@ -6,9 +6,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.dc.common.ApiProblem;
 import com.dc.dto.AfterSaleCaseView;
+import com.dc.dto.OrderView;
 import com.dc.dto.RefundReceipt;
 import com.dc.service.AfterSaleService;
 import com.dc.service.MockRefundGateway;
+import com.dc.service.OrderService;
+import com.dc.service.tool.CustomerSupportTools;
 import com.dc.service.RefundTransactionService;
 import com.dc.worker.RefundWorker;
 import java.io.IOException;
@@ -67,6 +70,7 @@ class AfterSalesIT {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate sql;
     @Autowired AfterSaleService cases;
+    @Autowired OrderService orders;
     @Autowired RefundTransactionService transactions;
     @Autowired MockRefundGateway gateway;
     @Autowired Clock clock;
@@ -128,6 +132,7 @@ class AfterSalesIT {
 
     @Test
     void schemaUsesAutoIncrementIdsWithoutForeignKeysAndPreservesComments() {
+        // Spring AI manages AI_SESSION* separately from the eleven business tables.
         assertEquals(3L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_TYPE LIKE '%unsigned'
@@ -137,27 +142,33 @@ class AfterSalesIT {
         assertEquals(11L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB'
+                  AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
         assertEquals(11L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
-                WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='id'
+                WHERE TABLE_SCHEMA=DATABASE() AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
+                  AND COLUMN_NAME='id'
                   AND COLUMN_KEY='PRI' AND EXTRA LIKE '%auto_increment%'
                 """, Long.class));
         assertEquals(11L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
                 WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_NAME='PRIMARY'
+                  AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
         assertEquals(0L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
                 WHERE CONSTRAINT_SCHEMA=DATABASE()
+                  AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
         assertEquals(0L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_COMMENT=''
+                  AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
         assertEquals(0L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COMMENT=''
+                  AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
     }
 
@@ -210,6 +221,33 @@ class AfterSalesIT {
                 .andExpect(status().isNotFound());
         assertTrue(cases.listStaff("s2", null, 0, 25).isEmpty());
         assertEquals(id, cases.listStaff("s1", "SUBMITTED", 0, 25).getFirst().id());
+    }
+
+    @Test
+    void oneOrderReturnsEveryLineAndRecentOrdersAreBuyerScoped() throws Exception {
+        sql.update("""
+                INSERT INTO sales_order_item(id, order_id, product_name, paid_minor, currency, signed_at)
+                VALUES (10012, 1001, '空调安装服务', 12000, 'CNY', NULL)
+                """);
+        try {
+            mvc.perform(get(ROOT + "/orders/1001").header(HttpHeaders.AUTHORIZATION, login("a1")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items.length()").value(2))
+                    .andExpect(jsonPath("$.items[0].id").value(10011))
+                    .andExpect(jsonPath("$.items[1].id").value(10012))
+                    .andExpect(jsonPath("$.items[1].orderId").value(1001))
+                    .andExpect(jsonPath("$.items[1].signedAt").doesNotExist());
+            List<OrderView> latest = orders.findTenOrder("a1");
+            OrderView parent = latest.stream().filter(order -> order.id() == 1001).findFirst().orElseThrow();
+            assertEquals(2, parent.items().size());
+            assertTrue(latest.stream().noneMatch(order -> order.id() == 1002));
+            CustomerSupportTools.Result<List<CustomerSupportTools.OrderSummary>> recent =
+                    new CustomerSupportTools("a2", orders, cases).recentOrders();
+            assertEquals("OK", recent.status());
+            assertEquals(List.of(1002L), recent.data().stream().map(CustomerSupportTools.OrderSummary::id).toList());
+        } finally {
+            sql.update("DELETE FROM sales_order_item WHERE id=10012");
+        }
     }
 
     @Test
@@ -347,7 +385,7 @@ class AfterSalesIT {
             assertFalse(fn.path("parameters").path("properties").has("username"));
             assertFalse(fn.path("parameters").path("properties").has("userId"));
         }
-        assertEquals(Set.of("find_my_order", "check_refund_eligibility", "find_my_after_sale", "list_my_recent_after_sales"), tools);
+        assertEquals(Set.of("find_my_order", "find_my_all_order", "check_refund_eligibility", "find_my_after_sale", "list_my_recent_after_sales"), tools);
         assertEquals(0, count("after_sale_case"));
         assertEquals(0, count("refund"));
     }
@@ -399,6 +437,30 @@ class AfterSalesIT {
         assertEquals(2, fakeOpenAi.requests.size());
         assertTrue(fakeOpenAi.requests.stream().allMatch(request -> request.path("stream").asBoolean()));
         assertEquals(0, count("after_sale_case"));
+    }
+
+    @Test
+    void streamingSessionReusesOnlyTheSignedInCustomersHistory() throws Exception {
+        String firstQuestion = "会话回归：查询 A-1001";
+        String buyer = login("a1");
+        assertTrue(streamAssistant(buyer, firstQuestion).contains("event:done"));
+
+        fakeOpenAi.requests.clear();
+        assertTrue(streamAssistant(buyer, "同一客户继续查询").contains("event:done"));
+        assertTrue(hasUserMessage(fakeOpenAi.requests.element(), firstQuestion));
+
+        fakeOpenAi.requests.clear();
+        assertTrue(streamAssistant(login("a2"), "查询他人订单").contains("event:done"));
+        assertFalse(hasUserMessage(fakeOpenAi.requests.element(), firstQuestion));
+    }
+
+    private static boolean hasUserMessage(JsonNode request, String content) {
+        for (JsonNode message : request.path("messages")) {
+            if ("user".equals(message.path("role").asText()) && content.equals(message.path("content").asText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test

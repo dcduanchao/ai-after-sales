@@ -1,7 +1,7 @@
 package com.dc.service;
 
 import com.dc.entity.Store;
-import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.spring.service.IService;
 
 /**
 * @author duan

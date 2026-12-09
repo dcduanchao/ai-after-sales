@@ -65,10 +65,11 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 用 `a1 / 123456` 登录，点页面右下角 **咨询客服** 打开聊天窗口。回答逐段出现，支持标题、粗体、列表、表格和代码块。可停止正在生成的回复，也可把当前对话下载成 Markdown。可以问：
 
 - `帮我查订单 A-1001`
+- `列出我的最近订单`（最多 10 笔）
 - `订单 1001 能退款吗？`
 - `我的售后工单现在是什么状态？`
 
-网页通过 `POST /api/v1/assistant/chat/stream` 接收 SSE；原有同步入口 `POST /api/v1/assistant/chat` 仍可使用。JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。每次独立问答，聊天内容只留在当前页面，退出登录或刷新后清空；不要求 Qdrant/Ollama，也不用重新建表。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。工具只能读；提交售后、审批仍走原有页面和 API。
+网页通过 `POST /api/v1/assistant/chat/stream` 接收 SSE；原有同步入口 `POST /api/v1/assistant/chat` 仍可使用。JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。聊天窗口只显示当前页面的对话，退出或刷新会清空窗口。流式接口按登录账号读取 JDBC 会话历史（默认有效期 60 天）；同步接口仍是独立问答。客服查单不依赖 Qdrant/Ollama。已有业务表无需重建，默认的 JDBC 会话初始化会建框架内部会话表，首次运行需有相应建表权限。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。工具只能读；提交售后、审批仍走原有页面和 API。
 
 ### 在 IDEA 运行测试
 
@@ -78,13 +79,13 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 
 ## 后端包结构
 
-在 IDEA 打开 `backend/src/main/java/com/dc/aftersales`：
+在 IDEA 打开 `backend/src/main/java/com/dc`：
 
 ```text
 controller  HTTP 接口、参数校验：AuthController、OrderController、AfterSaleController
 service     登录、订单、售后、退款事务与模型编排；service/tool 是只读客服工具
-dao         MyBatis-Plus Mapper 和查询 SQL：UserMapper、OrderMapper、AfterSaleMapper 等
-entity      数据库表映射：UserRow、CaseRow
+mapper      生成的 MyBatis-Plus Mapper 和补充的业务 SQL
+entity      生成的表实体：AppUser、SalesOrder、SalesOrderItem、AfterSaleCase 等
 dto         跨层使用的业务数据：OrderView、AfterSaleCaseView、CurrentUser 等
 security    JWT 签发、验签、请求拦截和角色注解
 config      Spring MVC 拦截器注册
@@ -92,7 +93,7 @@ worker      Outbox 模拟退款定时任务
 common      统一异常和错误响应
 ```
 
-跟代码时先看 `Controller → Service → DAO`。例如查订单从 `OrderController` 进入，由 `OrderService` 校验归属，经 `OrderMapper` 查询，再返回 `OrderView`。表实体不直接作为 HTTP 响应。
+跟代码时先看 `Controller → Service → Mapper`。例如查订单从 `OrderController` 进入，由 `OrderService` 校验归属，经 `SalesOrderMapper` 和 `SalesOrderItemMapper` 查询，再返回带多条商品明细的 `OrderView`。表实体不直接作为 HTTP 响应。
 
 ## 数据访问和 SQL
 

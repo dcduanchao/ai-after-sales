@@ -40,7 +40,10 @@ final class FakeOpenAi implements AutoCloseable {
             List<JsonNode> results = new ArrayList<>();
             for (JsonNode message : request.path("messages")) {
                 String role = message.path("role").asText();
-                if ("user".equals(role)) question = message.path("content").asText();
+                if ("user".equals(role)) {
+                    question = message.path("content").asText();
+                    results.clear(); // Only tool results from the current turn drive the fixture.
+                }
                 if ("tool".equals(role)) results.add(json.readTree(message.path("content").asText()));
             }
             if (request.path("stream").asBoolean()) {

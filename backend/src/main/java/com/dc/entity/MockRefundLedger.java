@@ -1,5 +1,7 @@
 package com.dc.entity;
 
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
 import java.util.Date;
 import lombok.Data;
@@ -13,6 +15,7 @@ public class MockRefundLedger implements Serializable {
     /**
      * 模拟退款台账自增主键
      */
+    @TableId(type = IdType.AUTO)
     private Long id;
 
     /**

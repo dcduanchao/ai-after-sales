@@ -1,6 +1,6 @@
 package com.dc.service.impl;
 
-import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dc.entity.AfterSaleCase;
 import com.dc.service.AfterSaleCaseService;
 import com.dc.mapper.AfterSaleCaseMapper;

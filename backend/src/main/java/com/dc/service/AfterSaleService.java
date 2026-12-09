@@ -1,7 +1,16 @@
 package com.dc.service;
 
 import com.dc.common.ApiProblem;
-import com.dc.dao.AfterSaleMapper;
+import com.dc.entity.AfterSaleCase;
+import com.dc.entity.AuditLog;
+import com.dc.entity.IdempotencyRecord;
+import com.dc.entity.OutboxEvent;
+import com.dc.entity.Refund;
+import com.dc.mapper.AfterSaleCaseMapper;
+import com.dc.mapper.AuditLogMapper;
+import com.dc.mapper.IdempotencyRecordMapper;
+import com.dc.mapper.OutboxEventMapper;
+import com.dc.mapper.RefundMapper;
 import com.dc.dto.AfterSaleCaseView;
 import com.dc.dto.OrderItemView;
 import com.dc.dto.RefundEligibility;
@@ -10,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.util.Date;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -22,13 +32,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AfterSaleService {
 
-    private final AfterSaleMapper mapper;
+    private final AfterSaleCaseMapper mapper;
+    private final IdempotencyRecordMapper idempotency;
+    private final RefundMapper refunds;
+    private final AuditLogMapper audits;
+    private final OutboxEventMapper outbox;
     private final ActorService actors;
     private final OrderService orders;
     private final Clock clock;
 
-    public AfterSaleService(AfterSaleMapper mapper, ActorService actors, OrderService orders, Clock clock) {
+    public AfterSaleService(AfterSaleCaseMapper mapper, IdempotencyRecordMapper idempotency,
+                            RefundMapper refunds, AuditLogMapper audits, OutboxEventMapper outbox,
+                            ActorService actors, OrderService orders, Clock clock) {
         this.mapper = mapper;
+        this.idempotency = idempotency;
+        this.refunds = refunds;
+        this.audits = audits;
+        this.outbox = outbox;
         this.actors = actors;
         this.orders = orders;
         this.clock = clock;
@@ -47,11 +67,11 @@ public class AfterSaleService {
         if (key == null || !key.matches("[A-Za-z0-9._:-]{1,100}")) throw ApiProblem.invalid("需要有效的 Idempotency-Key");
         long actor = actors.id(username);
         String hash = hash(itemId, reasonCode, remark);
-        mapper.reserve(actor, key, hash);
-        AfterSaleMapper.Idempotency record = mapper.lockIdempotency(actor, key);
-        if (!hash.equals(record.hash())) throw ApiProblem.conflict("IDEMPOTENCY_KEY_CONFLICT", "同一请求键不能用于不同申请");
-        if (record.caseId() != null) {
-            AfterSaleCaseView old = view(record.caseId());
+        idempotency.reserve(actor, key, hash);
+        IdempotencyRecord record = idempotency.lockIdempotency(actor, key);
+        if (!hash.equals(record.getRequestHash())) throw ApiProblem.conflict("IDEMPOTENCY_KEY_CONFLICT", "同一请求键不能用于不同申请");
+        if (record.getCaseId() != null) {
+            AfterSaleCaseView old = view(record.getCaseId());
             return submitted(old.id(), old.orderItemId(), old.amountMinor(), old.currency());
         }
         OrderService.OwnedItem owned = orders.ownedItem(itemId, actor, true);
@@ -60,11 +80,22 @@ public class AfterSaleService {
         OrderItemView item = owned.item();
         String ineligible = RefundRules.reason(item.signedAt(), clock.instant(), item.paidMinor());
         if (ineligible != null) throw new ApiProblem(HttpStatus.UNPROCESSABLE_CONTENT, ineligible, "订单不满足退款资格");
-        CaseRow row = new CaseRow(itemId, owned.storeId(), actor, reasonCode, remark,
-                item.paidMinor(), item.currency(), RefundRules.VERSION, clock.instant());
+        AfterSaleCase row = new AfterSaleCase();
+        row.setOrderItemId(itemId);
+        row.setStoreId(owned.storeId());
+        row.setBuyerId(actor);
+        row.setReasonCode(reasonCode);
+        row.setRemark(remark);
+        row.setStatus("SUBMITTED");
+        row.setAmountMinor(item.paidMinor());
+        row.setCurrency(item.currency());
+        row.setRuleVersion(RefundRules.VERSION);
+        row.setVersion(0L);
+        row.setCreatedAt(Date.from(clock.instant()));
         mapper.insert(row);
         long id = Objects.requireNonNull(row.getId());
-        mapper.link(id, actor, key);
+        record.setCaseId(id);
+        idempotency.updateById(record);
         audit(id, actor, null, "SUBMITTED", null);
         return submitted(id, itemId, item.paidMinor(), item.currency());
     }
@@ -91,7 +122,7 @@ public class AfterSaleService {
         if (!"APPROVE".equals(decision) && !"REJECT".equals(decision)) throw ApiProblem.invalid("审批动作无效");
         if ("REJECT".equals(decision) && (reason == null || reason.isBlank())) throw ApiProblem.invalid("拒绝必须填写原因");
         long actor = actors.id(username);
-        AfterSaleMapper.DecisionTarget target = mapper.lockForDecision(id, actor);
+        AfterSaleCaseMapper.DecisionTarget target = mapper.lockForDecision(id, actor);
         if (target == null) throw ApiProblem.missing();
         if (!"SUBMITTED".equals(target.status()) || target.version() != expectedVersion)
             throw ApiProblem.conflict("CASE_STATE_CONFLICT", "工单已更新，请刷新后重试");
@@ -100,7 +131,11 @@ public class AfterSaleService {
         int changed = mapper.decide(next, id, expectedVersion);
         if (changed != 1) throw ApiProblem.conflict("CASE_STATE_CONFLICT", "工单已更新，请刷新后重试");
         if (approve) {
-            mapper.createRefund(id, UUID.randomUUID().toString());
+            Refund refund = new Refund();
+            refund.setCaseId(id);
+            refund.setRefundNo(UUID.randomUUID().toString());
+            refund.setStatus("PENDING");
+            refunds.insert(refund);
             emit(id, "RefundRequested", expectedVersion + 1, "READY");
         }
         audit(id, actor, "SUBMITTED", next, reason);
@@ -108,11 +143,25 @@ public class AfterSaleService {
     }
 
     void audit(long id, Long actor, String old, String state, String reason) {
-        mapper.audit(id, actor, old, state, reason, UUID.randomUUID().toString(), clock.instant());
+        AuditLog entry = new AuditLog();
+        entry.setAggregateId(id);
+        entry.setActorId(actor);
+        entry.setStateBefore(old);
+        entry.setStateAfter(state);
+        entry.setReason(reason);
+        entry.setTraceId(UUID.randomUUID().toString());
+        entry.setCreatedAt(Date.from(clock.instant()));
+        audits.insert(entry);
     }
 
     void emit(long id, String type, long version, String state) {
-        mapper.emit(id, type, version, state, clock.instant());
+        OutboxEvent event = new OutboxEvent();
+        event.setAggregateId(id);
+        event.setEventType(type);
+        event.setAggregateVersion(version);
+        event.setStatus(state);
+        event.setNextAttemptAt(Date.from(clock.instant()));
+        outbox.insert(event);
     }
 
     AfterSaleCaseView view(long id) {

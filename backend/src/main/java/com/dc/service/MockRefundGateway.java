@@ -1,6 +1,8 @@
 package com.dc.service;
 
-import com.dc.dao.MockLedgerMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.dc.entity.MockRefundLedger;
+import com.dc.mapper.MockRefundLedgerMapper;
 import com.dc.dto.RefundReceipt;
 import java.time.Clock;
 import java.util.Optional;
@@ -11,9 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class MockRefundGateway {
-    private final MockLedgerMapper ledger;
+    private final MockRefundLedgerMapper ledger;
     private final Clock clock;
-    public MockRefundGateway(MockLedgerMapper ledger, Clock clock) { this.ledger = ledger; this.clock = clock; }
+    public MockRefundGateway(MockRefundLedgerMapper ledger, Clock clock) { this.ledger = ledger; this.clock = clock; }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RefundReceipt execute(String number, long amount, String currency) {
@@ -25,6 +27,9 @@ public class MockRefundGateway {
     }
 
     public Optional<RefundReceipt> lookup(String number) {
-        return Optional.ofNullable(ledger.receipt(number));
+        MockRefundLedger receipt = ledger.selectOne(Wrappers.<MockRefundLedger>lambdaQuery()
+                .eq(MockRefundLedger::getRefundNo, number));
+        return Optional.ofNullable(receipt)
+                .map(row -> new RefundReceipt(row.getGatewayReference(), row.getAmountMinor(), row.getCurrency()));
     }
 }

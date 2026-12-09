@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -23,7 +23,6 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
@@ -31,7 +30,10 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -44,7 +46,7 @@ public class AssistantService {
     private static final int MAX_TOOL_CALLS = 6;
     private static final String SYSTEM_PROMPT = """
             你是电商售后系统的中文客服助手。只回答订单查询、售后状态和退款规则。
-            涉及特定订单、明细、工单或实付金额时，先调用本轮提供的只读工具；没有成功的工具结果就不要编造，工具返回前不要先输出结论。
+            涉及特定订单、明细、工单或实付金额时，先调用本轮提供的只读工具；没有成功的工具结果就不要编造，工具返回前不要先输出结论。没给订单号且明确要列出最近订单时，使用 find_my_all_order。
             用户问某笔订单能否退时，先查询订单，拿商品明细ID查实际退款资格；有多个商品时询问要退哪件。
             找不到或无权访问时统一说“未找到该记录”，不要猜测其他客户的信息。没给订单号时请用户补充；AMBIGUOUS_REFERENCE 表示请提供订单 ID。
             退款窗口从签收起算，未满 %d 天且实付大于零，也不能已有活跃申请或已退款。
@@ -75,6 +77,7 @@ public class AssistantService {
 
     private final ChatModel models;
     private final ChatClient client;
+    private final List<Advisor> sessionAdvisors;
     private final OrderService orders;
     private final AfterSaleService cases;
     private final ToolCallingManager toolManager = ToolCallingManager.builder()
@@ -85,101 +88,90 @@ public class AssistantService {
             .build();
     private final Semaphore slots = new Semaphore(8);
 
-    public AssistantService(ChatModel models, OrderService orders, AfterSaleService cases) {
-        this.models = models;
+    public AssistantService(ObjectProvider<ChatModel> models, OrderService orders, AfterSaleService cases,
+                            @Qualifier("sessionAdvisors") List<Advisor> sessionAdvisors) {
+        this.models = models.getIfAvailable();
         this.orders = orders;
         this.cases = cases;
-        this.client = ChatClient.builder(models)
-                .defaultSystem(SYSTEM_PROMPT)
-                .defaultAdvisors(
-                        ToolCallingAdvisor.builder().toolCallingManager(
-                                ToolCallingManager.builder()
-                                    .maxCallsPerTool(10)//同一个工具在一次 turn 内最多被调用几次3
-                                    .maxTotalToolCalls(100)//所有工具加起来在一次 turn 内最多被调用几次
-                                    .build())
-                                .build())
-                .build();
+        this.sessionAdvisors = List.copyOf(sessionAdvisors);
+        this.client = this.models == null ? null : ChatClient.builder(this.models).defaultSystem(SYSTEM_PROMPT).build();
     }
 
-    @Autowired
-    private List<Advisor> sessionService;
-
-//    public String answer(CurrentUser user, String message) {
-//        ChatModel model = acquireModel();
-//        try {
-//            return run(prepare(model, user.username(), message));
-//        } catch (ApiProblem error) {
-//            throw error;
-//        } catch (RuntimeException error) {
-//            logFailure(error);
-//            throw unavailable();
-//        } finally {
-//            slots.release();
-//        }
-//    }
+    public String answer(CurrentUser user, String message) {
+        acquireSlot();
+        try {
+            return run(prepare(models, user.username(), message));
+        } catch (ApiProblem error) {
+            throw error;
+        } catch (RuntimeException error) {
+            logFailure(error);
+            throw unavailable();
+        } finally {
+            slots.release();
+        }
+    }
 
     public Flux<StreamEvent> stream(CurrentUser user, String message) {
-        if(this.client==null){
-            ApiProblem apiProblem = new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
-            return  Flux.just(StreamEvent.error(apiProblem));
-        }
-        CustomerSupportTools customerSupportTools = new CustomerSupportTools(user.username(), orders, cases);
-
-        return Flux.using(
-                        () -> {
-                            if (!slots.tryAcquire()) {
-                                throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS,
-                                        "AI_BUSY", "智能客服繁忙，请稍后再试");
-                            }
-                            return Boolean.TRUE;
-                        },
-                        permit -> Flux.concat(
-                                Flux.just(StreamEvent.marker("start")),
-                                Flux.defer(() -> client.prompt()
-                                        .user(message)
-                                        .advisors(sessionService)
-                                        .advisors(SessionAdvisors.session(user.username()))
-                                        .tools(customerSupportTools)
-                                        .stream()
-                                        .content()
-                                        .map(StreamEvent::delta)),
-                                Flux.just(StreamEvent.marker("done"))
-                        ),
-                        permit -> slots.release()
-                ).subscribeOn(Schedulers.boundedElastic())
-                 .timeout(Duration.ofSeconds(120))
+        return Flux.using(this::acquireSlot,
+                        slot -> Flux.just(StreamEvent.marker("start"))
+                                .concatWith(Flux.defer(() -> streamAnswer(user, message))),
+                        slot -> slots.release())
+                .subscribeOn(Schedulers.boundedElastic())
+                .timeout(Duration.ofSeconds(120))
                 .onErrorResume(error -> {
-                    if (error instanceof ApiProblem problem) {
-                        return Flux.just(StreamEvent.error(problem));
-                    }
-                    return Flux.just(StreamEvent.error(new ApiProblem(
-                            HttpStatus.BAD_GATEWAY, "AI_UNAVAILABLE", "智能客服暂时无法回答，请稍后再试")));
+                    if (error instanceof ApiProblem problem) return Flux.just(StreamEvent.error(problem));
+                    logFailure(error);
+                    return Flux.just(StreamEvent.error(unavailable()));
                 });
-
-
-
-//        return Flux.using(this::acquireModel,
-//                        model -> Flux.just(StreamEvent.marker("start")).concatWith(Flux.defer(() -> {
-//                            Run run = prepare(model, user.username(), message);
-//                            return streamRound(run, run.prompt(), 0, MAX_TOOL_CALLS);
-//                        })),
-//                        model -> slots.release())
-//                .subscribeOn(Schedulers.boundedElastic())
-//                .timeout(Duration.ofSeconds(75))
-//                .onErrorResume(error -> {
-//                    if (error instanceof ApiProblem problem) return Flux.just(StreamEvent.error(problem));
-//                    logFailure(error);
-//                    return Flux.just(StreamEvent.error(unavailable()));
-//                });
     }
 
-    private ChatClient acquireModel() {
-
-        if (models == null || this.client==null)
-            throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
+    private Boolean acquireSlot() {
+        if (client == null) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
         if (!slots.tryAcquire())
             throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS, "AI_BUSY", "智能客服繁忙，请稍后再试");
-        return client;
+        return Boolean.TRUE;
+    }
+
+    private Flux<StreamEvent> streamAnswer(CurrentUser user, String message) {
+        AtomicInteger toolRounds = new AtomicInteger();
+        AtomicInteger remainingCalls = new AtomicInteger(MAX_TOOL_CALLS);
+        AtomicInteger emittedRound = new AtomicInteger();
+        AtomicBoolean emittedText = new AtomicBoolean();
+        CustomerSupportTools tools = new CustomerSupportTools(user.username(), orders, cases);
+        ToolCallingManager streamingManager = new ToolCallingManager() {
+            @Override
+            public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions options) {
+                return toolManager.resolveToolDefinitions(options);
+            }
+
+            @Override
+            public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response) {
+                int round = toolRounds.incrementAndGet();
+                int calls = output(response).getToolCalls().size();
+                if (round >= MAX_MODEL_ROUNDS || remainingCalls.addAndGet(-calls) < 0) throw unavailable();
+                return toolManager.executeToolCalls(prompt, response);
+            }
+        };
+        return client.prompt()
+                .user(message)
+                .advisors(sessionAdvisors)
+                .advisors(SessionAdvisors.session(user.username()))
+                .advisors(ToolCallingAdvisor.builder().toolCallingManager(streamingManager).build())
+                .tools(tools)
+                .stream()
+                .content()
+                .filter(text -> !text.isEmpty())
+                .concatMap(text -> {
+                    int round = toolRounds.get();
+                    int previous = emittedRound.getAndSet(round);
+                    if (emittedText.getAndSet(true) && previous != round) {
+                        // The text before a tool round is a draft, not an answer grounded in tool data.
+                        return Flux.just(StreamEvent.marker("reset"), StreamEvent.delta(text));
+                    }
+                    return Flux.just(StreamEvent.delta(text));
+                })
+                .concatWith(Flux.defer(() -> emittedText.get() && emittedRound.get() == toolRounds.get()
+                        ? Flux.just(StreamEvent.marker("done")) : Flux.error(unavailable())));
     }
 
     private Run prepare(ChatModel model, String username, String message) {
@@ -203,40 +195,6 @@ public class AssistantService {
             prompt = nextPrompt(run, prompt, response);
         }
         throw unavailable();
-    }
-
-    private Flux<StreamEvent> streamRound(Run run, Prompt prompt, int round, int remainingCalls) {
-        AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
-        AtomicBoolean emittedText = new AtomicBoolean();
-        AtomicBoolean toolRound = new AtomicBoolean();
-        return new MessageAggregator().aggregate(run.model().stream(prompt), aggregated::set)
-                .<StreamEvent>handle((chunk, sink) -> {
-                    if (chunk.hasToolCalls() && toolRound.compareAndSet(false, true) && emittedText.get()) {
-                        // Some providers send a draft before tool calls. Discard it before the factual reply.
-                        sink.next(StreamEvent.marker("reset"));
-                        return;
-                    }
-                    if (toolRound.get() || chunk.getResult() == null) return;
-                    String delta = chunk.getResult().getOutput().getText();
-                    if (delta != null && !delta.isEmpty()) {
-                        emittedText.set(true);
-                        sink.next(StreamEvent.delta(delta));
-                    }
-                })
-                .concatWith(Flux.defer(() -> {
-                    ChatResponse response = aggregated.get();
-                    AssistantMessage output = output(response);
-                    if (!response.hasToolCalls()) {
-                        String text = answerText(output);
-                        return emittedText.get() ? Flux.just(StreamEvent.marker("done"))
-                                : Flux.just(StreamEvent.delta(text), StreamEvent.marker("done"));
-                    }
-                    int remaining = checkTools(output, run.allowed(), round, remainingCalls);
-                    Flux<StreamEvent> next = streamRound(run, nextPrompt(run, prompt, response), round + 1, remaining);
-                    if (emittedText.get() && !toolRound.get())
-                        return Flux.concat(Flux.just(StreamEvent.marker("reset")), next);
-                    return next;
-                }).subscribeOn(Schedulers.boundedElastic()));
     }
 
     private Prompt nextPrompt(Run run, Prompt prompt, ChatResponse response) {

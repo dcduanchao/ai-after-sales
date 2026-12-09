@@ -29,16 +29,10 @@ public final class CustomerSupportTools {
     public record CaseSummary(long id, String status, long orderItemId, long amountMinor, String currency) { }
 
 
-    @Tool(name = "find_my_all_order", description = "查询当前客户自己所有的订单。返回订单号、商品明细ID、实付金额和签收时间。" +
+    @Tool(name = "find_my_all_order", description = "查询当前客户最近10笔订单。返回订单号、商品明细ID、实付金额和签收时间。" +
             "金额为最小货币单位。最多只返回近10条")
-    public Result<OrderSummary> findOrder() {
-        return lookup(() -> {
-            OrderView order = orders.findByReference(orderReference, username);
-            List<OrderView> list = orders.findTenOrder(username);
-
-            return new OrderSummary(order.id(), order.orderNo(), order.items().stream().limit(15).toList(),
-                    order.items().size() > 15);
-        });
+    public Result<List<OrderSummary>> recentOrders() {
+        return lookup(() -> orders.findTenOrder(username).stream().map(CustomerSupportTools::summary).toList());
     }
 
     @Tool(name = "find_my_order", description = "查询当前客户自己的订单。返回订单号、商品明细ID、实付金额和签收时间。金额为最小货币单位。")
@@ -47,11 +41,12 @@ public final class CustomerSupportTools {
         if (orderReference == null || !orderReference.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")) {
             return new Result<>("INVALID_REFERENCE", null);
         }
-        return lookup(() -> {
-            OrderView order = orders.findByReference(orderReference, username);
-            return new OrderSummary(order.id(), order.orderNo(), order.items().stream().limit(15).toList(),
-                    order.items().size() > 15);
-        });
+        return lookup(() -> summary(orders.findByReference(orderReference, username)));
+    }
+
+    private static OrderSummary summary(OrderView order) {
+        return new OrderSummary(order.id(), order.orderNo(), order.items().stream().limit(15).toList(),
+                order.items().size() > 15);
     }
 
     @Tool(name = "check_refund_eligibility", description = "按真实售后规则检查本人的商品明细可否申请退款。只查资格，不创建工单。")

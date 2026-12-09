@@ -1,5 +1,7 @@
 package com.dc.entity;
 
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
 import java.util.Date;
 import lombok.Data;
@@ -13,6 +15,7 @@ public class AfterSaleCase implements Serializable {
     /**
      * 售后工单自增主键
      */
+    @TableId(type = IdType.AUTO)
     private Long id;
 
     /**

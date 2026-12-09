@@ -26,12 +26,12 @@ public class AssistantController {
         this.assistant = assistant;
     }
 
-//    ResponseEntity<Answer> chat(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user,
-//                                @Valid @RequestBody Question request) {
-//        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-//                .body(new Answer(assistant.answer(user, request.message().strip())));
-//    }   @PostMapping("/chat")
-
+    @PostMapping("/chat")
+    ResponseEntity<Answer> chat(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user,
+                                @Valid @RequestBody Question request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new Answer(assistant.answer(user, request.message().strip())));
+    }
 
     @PostMapping(path = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     ResponseEntity<Flux<ServerSentEvent<AssistantService.StreamEvent>>> stream(

@@ -1,5 +1,7 @@
 package com.dc.entity;
 
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
 import lombok.Data;
 
@@ -12,6 +14,7 @@ public class UserStoreRole implements Serializable {
     /**
      * 用户店铺角色自增主键
      */
+    @TableId(type = IdType.AUTO)
     private Long id;
 
     /**
