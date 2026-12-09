@@ -46,7 +46,7 @@ function createMarkdown() {
   return markdown;
 }
 
-export function createAssistant({ request, onUnauthorized }) {
+export function createAssistant({ request, confirmRefund, formatMoney, onUnauthorized }) {
   const toggle = byId('assistant-toggle');
   const panel = byId('assistant-panel');
   const close = byId('assistant-close');
@@ -89,6 +89,82 @@ export function createAssistant({ request, onUnauthorized }) {
     if (markdown && turn.answer) node.innerHTML = markdown.render(turn.answer);
     else node.textContent = turn.answer || '正在查询…';
     if (nearBottom) messages.scrollTop = messages.scrollHeight;
+  };
+
+  const renderRefundConfirmation = (pair, draft) => {
+    const card = document.createElement('form');
+    card.className = 'assistant-refund-card';
+    const heading = textNode('strong', '核对退款申请');
+    const product = textNode('p', `${draft.productName} · 明细 #${draft.orderItemId}`);
+    const amount = textNode('p', `申请金额：${formatMoney(draft.amountMinor, draft.currency)}`);
+    const reasonLabel = textNode('label', '退款原因');
+    const reasons = document.createElement('select');
+    reasons.required = true;
+    const placeholder = textNode('option', '请选择');
+    placeholder.value = '';
+    reasons.append(placeholder);
+    for (const option of draft.reasons) {
+      const node = textNode('option', option.label);
+      node.value = option.code;
+      reasons.append(node);
+    }
+    reasons.value = draft.suggestedReason || '';
+    reasonLabel.append(reasons);
+
+    const remarkLabel = textNode('label', '备注（可选）');
+    const remark = document.createElement('textarea');
+    remark.maxLength = 1000;
+    remark.rows = 2;
+    remark.value = draft.suggestedRemark || '';
+    remarkLabel.append(remark);
+    const hint = textNode('small', '');
+    const updateHint = () => {
+      hint.textContent = draft.reasons.find((reason) => reason.code === reasons.value)?.suggestion
+        || '请选择实际原因。不要提供密码、验证码或支付信息。';
+    };
+    reasons.addEventListener('change', updateHint);
+    updateHint();
+
+    const actions = document.createElement('div');
+    actions.className = 'assistant-actions';
+    const confirm = textNode('button', '确认提交退款申请');
+    confirm.type = 'submit';
+    const cancel = textNode('button', '暂不申请', 'assistant-secondary');
+    cancel.type = 'button';
+    const outcome = textNode('p', '确认后只创建待审批工单，不会立即退款。');
+    outcome.setAttribute('role', 'status');
+    actions.append(confirm, cancel);
+    card.append(heading, product, amount, reasonLabel, remarkLabel, hint, actions, outcome);
+    pair.append(card);
+    messages.scrollTop = messages.scrollHeight;
+
+    cancel.addEventListener('click', () => {
+      card.replaceChildren(heading, textNode('p', '已取消，未提交退款申请。'));
+    });
+    card.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (confirm.disabled || !reasons.value) return;
+      const submission = { confirmationToken: draft.confirmationToken, reasonCode: reasons.value, remark: remark.value.trim() };
+      confirm.disabled = cancel.disabled = reasons.disabled = remark.disabled = true;
+      outcome.textContent = '正在提交…';
+      try {
+        const result = await confirmRefund(submission);
+        if (!card.isConnected) return;
+        card.replaceChildren(heading, textNode('p', `工单 #${result.id} 已提交，等待人工审批。`));
+      } catch (error) {
+        if (!card.isConnected) return;
+        if (error.status === 401) return onUnauthorized(error);
+        outcome.textContent = error.status ? error.message : '未收到提交结果。可点击重试，不会重复创建。';
+        if ([404, 409, 422].includes(error.status)) {
+          cancel.disabled = false;
+          cancel.textContent = '关闭';
+        } else {
+          // A lost response can be retried with the very same signed token and payload.
+          confirm.disabled = false;
+          if (error.status === 400) reasons.disabled = remark.disabled = false;
+        }
+      }
+    });
   };
 
   toggle.addEventListener('click', () => setOpen(panel.hidden));
@@ -146,13 +222,19 @@ export function createAssistant({ request, onUnauthorized }) {
     status.textContent = '正在查询…';
     controls();
     let frame = 0;
+    let refundDraft = null;
     try {
       const reply = await request(question, controller.signal);
       await readEvents(reply, (type, event) => {
         if (active !== controller) return false;
         if (type === 'error') throw new Error(event.text || '智能客服暂不可用。');
+        if (type === 'refund_confirmation') refundDraft = event.draft;
         if (type === 'done') {
           turn.incomplete = false;
+          if (refundDraft) {
+            if (!turn.answer) turn.answer = '请核对下方的退款申请。';
+            renderRefundConfirmation(pair, refundDraft);
+          }
           return false;
         }
         if (type === 'reset') turn.answer = '';

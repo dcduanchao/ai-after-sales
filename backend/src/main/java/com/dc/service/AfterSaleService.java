@@ -64,6 +64,19 @@ public class AfterSaleService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public AfterSaleCaseView submit(String username, long itemId, String reasonCode, String remark, String key) {
+        return submit(username, itemId, reasonCode, remark, key, null);
+    }
+
+    public record RefundQuote(long amountMinor, String currency) { }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AfterSaleCaseView submitConfirmed(String username, long itemId, String reasonCode, String remark,
+                                             String key, RefundQuote quote) {
+        return submit(username, itemId, reasonCode, remark, key, Objects.requireNonNull(quote));
+    }
+
+    private AfterSaleCaseView submit(String username, long itemId, String reasonCode, String remark, String key,
+                                     RefundQuote quote) {
         if (key == null || !key.matches("[A-Za-z0-9._:-]{1,100}")) throw ApiProblem.invalid("需要有效的 Idempotency-Key");
         long actor = actors.id(username);
         String hash = hash(itemId, reasonCode, remark);
@@ -78,6 +91,9 @@ public class AfterSaleService {
         String blocked = blockReason(owned);
         if (blocked != null) throw ApiProblem.conflict(blocked, "该明细已有售后申请或已退款");
         OrderItemView item = owned.item();
+        if (quote != null && (quote.amountMinor() != item.paidMinor() || !quote.currency().equals(item.currency()))) {
+            throw ApiProblem.conflict("REFUND_QUOTE_CHANGED", "退款金额已经变化，请重新核对");
+        }
         String ineligible = RefundRules.reason(item.signedAt(), clock.instant(), item.paidMinor());
         if (ineligible != null) throw new ApiProblem(HttpStatus.UNPROCESSABLE_CONTENT, ineligible, "订单不满足退款资格");
         AfterSaleCase row = new AfterSaleCase();

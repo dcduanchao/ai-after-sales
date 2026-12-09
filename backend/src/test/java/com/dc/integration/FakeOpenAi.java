@@ -93,6 +93,24 @@ final class FakeOpenAi implements AutoCloseable {
         }
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         exchange.sendResponseHeaders(200, 0);
+        if (question.startsWith("申请退款测试") || question.startsWith("跳过资格测试")) {
+            String reason = question.startsWith("申请退款测试") ? "NOT_NEEDED" : "";
+            if (results.isEmpty() && !question.startsWith("跳过资格测试")) {
+                if (question.contains("过期")) streamTool(exchange, "find_my_order", Map.of("orderReference", "1003"), 0);
+                else streamTool(exchange, "find_my_order", Map.of("orderReference", "1001"), 0);
+            } else if (results.size() == 1 && !question.startsWith("跳过资格测试")) {
+                long itemId = question.contains("过期") ? 10031L : 10011L;
+                streamTool(exchange, "check_refund_eligibility", Map.of("orderItemId", itemId), 1);
+            } else if ((results.size() == 2 && !question.startsWith("跳过资格测试")) || results.isEmpty()) {
+                long itemId = question.contains("过期") ? 10031L : 10011L;
+                streamTool(exchange, "create_refund_request", Map.of("orderItemId", itemId, "reasonCode", reason, "remark", "示例备注"), 2);
+            } else {
+                String text = results.getLast().path("status").asText();
+                chunk(exchange, Map.of("role", "assistant", "content", text), "stop");
+            }
+            event(exchange, "[DONE]");
+            return;
+        }
         if (results.isEmpty()) {
             chunk(exchange, Map.of("role", "assistant", "content", "正在核实。"), null);
             String reference = question.contains("他人") ? "A-1002" : "A-1001";
@@ -115,6 +133,13 @@ final class FakeOpenAi implements AutoCloseable {
             chunk(exchange, Map.of(), "stop");
         }
         event(exchange, "[DONE]");
+    }
+
+    private void streamTool(HttpExchange exchange, String name, Map<String, Object> args, int turn) throws IOException {
+        Map<String, Object> call = new java.util.LinkedHashMap<>(tool("refund-tool-" + turn, name, args));
+        call.put("index", 0);
+        chunk(exchange, Map.of("role", "assistant", "tool_calls", List.of(call)), null);
+        chunk(exchange, Map.of(), "tool_calls");
     }
 
     private void chunk(HttpExchange exchange, Map<String, Object> delta, String finish) throws IOException {

@@ -107,3 +107,16 @@ footer { font-size: .82rem; margin-top: 20px; }
   .assistant-header { padding: .65rem .75rem; }
   .assistant-messages { padding: .65rem; }
 }
+
+.assistant-refund-card {
+  display: grid;
+  gap: .55rem;
+  padding: .8rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #f5f9ff;
+}
+.assistant-refund-card p { margin: 0; overflow-wrap: anywhere; }
+.assistant-refund-card label { display: grid; gap: .3rem; }
+.assistant-refund-card textarea, .assistant-refund-card select { width: 100%; }
+.assistant-refund-card .assistant-actions { flex-wrap: wrap; }

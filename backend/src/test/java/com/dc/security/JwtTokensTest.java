@@ -43,6 +43,25 @@ class JwtTokensTest {
         assertEquals(11, new JwtTokens(sharedKey, time).verify(new JwtTokens(sharedKey, time).issue(11)));
     }
 
+    @Test
+    void refundConfirmationIsShortLivedAndNotAnAccessToken() {
+        String signingKey = key();
+        JwtTokens issuer = new JwtTokens(signingKey, time);
+        String confirmation = issuer.issueRefundConfirmation(11, 10011, 3300, "CNY");
+        JwtTokens.RefundConfirmation draft = issuer.verifyRefundConfirmation(confirmation, 11);
+        assertEquals(10011, draft.orderItemId());
+        assertEquals(3300, draft.amountMinor());
+        assertEquals("CNY", draft.currency());
+        assertUnauthorized(issuer, confirmation);
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ApiProblem.class,
+                () -> issuer.verifyRefundConfirmation(confirmation, 12)).status());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ApiProblem.class,
+                () -> issuer.verifyRefundConfirmation(issuer.issue(11), 11)).status());
+        JwtTokens later = new JwtTokens(signingKey, Clock.offset(time, JwtTokens.REFUND_CONFIRMATION_LIFETIME));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ApiProblem.class,
+                () -> later.verifyRefundConfirmation(confirmation, 11)).status());
+    }
+
     private static String key() {
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);

@@ -8,6 +8,8 @@ import com.dc.dto.RefundEligibility;
 import com.dc.service.AfterSaleService;
 import com.dc.service.OrderService;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -17,6 +19,7 @@ public final class CustomerSupportTools {
     private final String username;
     private final OrderService orders;
     private final AfterSaleService cases;
+    private final Set<Long> eligibleItems = ConcurrentHashMap.newKeySet();
 
     public CustomerSupportTools(String username, OrderService orders, AfterSaleService cases) {
         this.username = username;
@@ -53,7 +56,16 @@ public final class CustomerSupportTools {
     public Result<RefundEligibility> checkEligibility(
             @ToolParam(description = "订单商品明细ID，一般先从 find_my_order 获取，不是订单ID") long orderItemId) {
         if (orderItemId <= 0) return new Result<>("INVALID_REFERENCE", null);
-        return lookup(() -> cases.eligibility(username, orderItemId));
+        return lookup(() -> {
+            RefundEligibility eligibility = cases.eligibility(username, orderItemId);
+            if (eligibility.eligible()) eligibleItems.add(orderItemId);
+            else eligibleItems.remove(orderItemId);
+            return eligibility;
+        });
+    }
+
+    boolean checkedEligible(long orderItemId) {
+        return eligibleItems.contains(orderItemId);
     }
 
     @Tool(name = "find_my_after_sale", description = "用工单ID查询本人的售后/模拟退款进度。不是订单ID。")

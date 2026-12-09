@@ -1,8 +1,10 @@
 package com.dc.controller;
 
 import com.dc.dto.CurrentUser;
+import com.dc.dto.AfterSaleCaseView;
 import com.dc.security.RequireRole;
 import com.dc.service.AssistantService;
+import com.dc.service.AssistantRefundService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -20,10 +22,15 @@ public class AssistantController {
     public record Question(@NotBlank @Size(max = 1000) String message) { }
     public record Answer(String answer) { }
 
-    private final AssistantService assistant;
+    public record RefundConfirmation(@NotBlank @Size(max = 2048) String confirmationToken,
+                                     @NotBlank @Size(max = 50) String reasonCode, @Size(max = 1000) String remark) { }
 
-    public AssistantController(AssistantService assistant) {
+    private final AssistantService assistant;
+    private final AssistantRefundService refunds;
+
+    public AssistantController(AssistantService assistant, AssistantRefundService refunds) {
         this.assistant = assistant;
+        this.refunds = refunds;
     }
 
     @PostMapping("/chat")
@@ -31,6 +38,13 @@ public class AssistantController {
                                 @Valid @RequestBody Question request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new Answer(assistant.answer(user, request.message().strip())));
+    }
+
+    @PostMapping("/refunds/confirm")
+    ResponseEntity<AfterSaleCaseView> confirmRefund(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user,
+                                                   @Valid @RequestBody RefundConfirmation request) {
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
+                .body(refunds.confirm(user, request.confirmationToken(), request.reasonCode(), request.remark()));
     }
 
     @PostMapping(path = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

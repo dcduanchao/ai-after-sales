@@ -1,4 +1,4 @@
-import { createAssistant } from '/assistant.js?v=assistant-2';
+import { createAssistant } from '/assistant.js?v=assistant-3';
 
 const prefix = '/api/v1';
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,16 @@ let pending = false;
 let refreshing = false;
 let refreshSequence = 0;
 let mutationKeys = new Map();
-const assistant = createAssistant({ request: streamAssistant, onUnauthorized: reportError });
+const assistant = createAssistant({
+  request: streamAssistant,
+  confirmRefund: async (details) => {
+    const result = await write('/assistant/refunds/confirm', { json: details });
+    void refresh(true).catch(reportError);
+    return result;
+  },
+  formatMoney: money,
+  onUnauthorized: reportError,
+});
 
 async function streamAssistant(message, signal) {
   const response = await fetch(prefix + '/assistant/chat/stream', {

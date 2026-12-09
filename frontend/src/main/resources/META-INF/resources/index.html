@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
   <title>售后工作台 · ai-after-sales</title>
-  <link rel="stylesheet" href="/styles.css?v=assistant-2">
+  <link rel="stylesheet" href="/styles.css?v=assistant-3">
   <script defer src="/vendor/markdown-it-15.0.3.min.js"></script>
-  <script src="/app.js?v=assistant-2" type="module"></script>
+  <script src="/app.js?v=assistant-3" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -75,7 +75,7 @@
   </button>
   <section id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title" hidden>
     <header class="assistant-header">
-      <div><h2 id="assistant-title">智能售后客服</h2><p>查询订单、退款资格和售后进度</p></div>
+      <div><h2 id="assistant-title">智能售后客服</h2><p>查询订单、申请退款和查看售后进度</p></div>
       <div class="assistant-actions">
         <button id="assistant-export" class="assistant-secondary" type="button" disabled>下载 Markdown</button>
         <button id="assistant-close" class="assistant-secondary assistant-close" type="button" aria-label="关闭客服窗口">×</button>
@@ -86,6 +86,7 @@
         <p>你好，我能查你的订单和售后工单。每次提问最好带上具体编号。</p>
         <div class="assistant-samples">
           <button class="assistant-secondary" type="button" data-example="订单 A-1001 能退款吗？">查退款资格</button>
+          <button class="assistant-secondary" type="button" data-example="我想申请订单 A-1001 的商品退款">申请退款</button>
           <button class="assistant-secondary" type="button" data-example="我的售后工单现在是什么状态？">查售后进度</button>
         </div>
       </div>

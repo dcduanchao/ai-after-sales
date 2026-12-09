@@ -176,11 +176,11 @@ class AfterSalesIT {
     void assistantPageUsesVersionedAssetsAndRevalidatesCachedCopies() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-2")));
-        mvc.perform(get("/app.js").queryParam("v", "assistant-2")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-3")));
+        mvc.perform(get("/app.js").queryParam("v", "assistant-3")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-2")));
-        mvc.perform(get("/assistant.js").queryParam("v", "assistant-2")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-3")));
+        mvc.perform(get("/assistant.js").queryParam("v", "assistant-3")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("assistant-panel")));
     }
@@ -478,6 +478,80 @@ class AfterSalesIT {
                         .accept(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.AUTHORIZATION, login("s1"))
                         .content(json.writeValueAsString(Map.of("message", "查看工单"))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void assistantChecksEligibilityAndOnlyConfirmedCustomerCanCreateOneCase() throws Exception {
+        String buyer = login("a1");
+        String body = streamAssistant(buyer, "申请退款测试：不再需要");
+        JsonNode draft = refundDraft(body);
+        assertEquals("10011", draft.path("orderItemId").asText());
+        assertEquals("NOT_NEEDED", draft.path("suggestedReason").asText());
+        assertTrue(draft.path("reasons").size() > 1);
+        String token = draft.path("confirmationToken").asText();
+        assertFalse(token.isBlank());
+        assertTrue(fakeOpenAi.requests.stream().noneMatch(request -> request.toString().contains(token)));
+        assertEquals(0, count("after_sale_case"));
+        assertEquals(0, count("outbox_event"));
+
+        confirmRefund(login("a2"), token, "NOT_NEEDED").andExpect(status().isNotFound());
+        confirmRefund(login("s1"), token, "NOT_NEEDED").andExpect(status().isForbidden());
+        confirmRefund(buyer, token + "invalid", "NOT_NEEDED").andExpect(status().isConflict());
+        confirmRefund(buyer, token, "GUESS").andExpect(status().isBadRequest());
+        assertEquals(0, count("after_sale_case"));
+
+        MvcResult first = confirmRefund(buyer, token, "NOT_NEEDED").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("SUBMITTED")).andReturn();
+        long id = json.readTree(first.getResponse().getContentAsString()).path("id").asLong();
+        confirmRefund(buyer, token, "NOT_NEEDED").andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id));
+        confirmRefund(buyer, token, "OTHER").andExpect(status().isConflict());
+        assertEquals(1, count("after_sale_case"));
+        assertEquals(0, count("refund"));
+        assertEquals(0, count("outbox_event"));
+    }
+
+    @Test
+    void assistantDoesNotOfferConfirmationForSkippedOrFailedEligibility() throws Exception {
+        String buyer = login("a1");
+        String skipped = streamAssistant(buyer, "跳过资格测试");
+        assertTrue(skipped.contains("CHECK_ELIGIBILITY_FIRST"));
+        assertFalse(skipped.contains("event:refund_confirmation"));
+        String expired = streamAssistant(buyer, "申请退款测试：过期");
+        assertFalse(expired.contains("event:refund_confirmation"));
+        String otherBuyer = streamAssistant(login("a2"), "申请退款测试：他人明细");
+        assertFalse(otherBuyer.contains("event:refund_confirmation"));
+        assertEquals(0, count("after_sale_case"));
+    }
+
+    @Test
+    void confirmingAQuoteRechecksTheAmountAndCurrentEligibility() throws Exception {
+        String buyer = login("a1");
+        String token = refundDraft(streamAssistant(buyer, "申请退款测试：金额变动")).path("confirmationToken").asText();
+        sql.update("UPDATE sales_order_item SET paid_minor=paid_minor+1 WHERE id=10011");
+        try {
+            confirmRefund(buyer, token, "NOT_NEEDED").andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("REFUND_QUOTE_CHANGED"));
+            assertEquals(0, count("after_sale_case"));
+        } finally {
+            sql.update("UPDATE sales_order_item SET paid_minor=paid_minor-1 WHERE id=10011");
+        }
+        confirmRefund(buyer, token, "NOT_NEEDED").andExpect(status().isCreated());
+    }
+
+    private JsonNode refundDraft(String body) throws Exception {
+        assertTrue(body.contains("event:done"));
+        for (String line : body.split("\r?\n")) {
+            if (!line.startsWith("data:")) continue;
+            JsonNode event = json.readTree(line.substring(5).trim());
+            if ("refund_confirmation".equals(event.path("type").asText())) return event.path("draft");
+        }
+        throw new AssertionError("No refund confirmation event");
+    }
+
+    private ResultActions confirmRefund(String bearer, String token, String reason) throws Exception {
+        return mvc.perform(post(ROOT + "/assistant/refunds/confirm").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .content(json.writeValueAsString(Map.of("confirmationToken", token, "reasonCode", reason, "remark", "本人核对后的备注"))));
     }
 
     private String streamAssistant(String bearer, String question) throws Exception {
