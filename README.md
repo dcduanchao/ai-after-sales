@@ -4,7 +4,7 @@
 
 - `frontend`：原生 HTML/CSS/JS，通过 Maven 模块提供同源静态资源。
 - `backend`：JDK 21、Spring Boot 4.2.0、MyBatis-Plus 3.5.18、MySQL 5.7.44。MySQL JDBC 驱动保留；不使用 Flyway。
-- [MySQL 5.7 建表 SQL](backend/src/main/resources/db/schema/mysql57.sql)：11 张表，表和字段均有中文注释。应用默认不自动建表或升级表结构。
+- [MySQL 5.7 建表 SQL](backend/src/main/resources/db/schema/mysql57.sql)：唯一建表 SQL，11 张表统一使用自增 `id`；关联字段不建外键约束。表和字段均有中文注释，业务唯一索引继续用于防重。应用默认不自动建表或升级表结构。
 
 ## 用 IntelliJ IDEA 开发和运行
 
