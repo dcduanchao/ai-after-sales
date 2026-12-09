@@ -1,14 +1,10 @@
 package com.dc.aftersales.aftersales;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.dc.aftersales.common.ApiProblem;
-import com.dc.aftersales.identity.SecurityConfig;
-import com.dc.aftersales.identity.UserMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -27,17 +23,15 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.env.MockEnvironment;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.testcontainers.mysql.MySQLContainer;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
@@ -56,7 +50,6 @@ class AfterSalesIT {
             """;
 
     @Autowired MockMvc mvc;
-    @Autowired UserMapper users;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate sql;
     @Autowired AfterSaleService cases;
@@ -140,50 +133,37 @@ class AfterSalesIT {
     }
 
     @Test
-    void defaultDemoAccountsAreDisabledOutsideDevOrE2e() {
-        SecurityConfig security = new SecurityConfig();
-        MockEnvironment production = new MockEnvironment();
-        production.setActiveProfiles("prod");
-        MockEnvironment dev = new MockEnvironment();
-        dev.setActiveProfiles("dev");
-        for (String username : List.of("a1", "a2", "s1", "s2")) {
-            assertFalse(security.users(users, production).loadUserByUsername(username).isEnabled());
-            assertTrue(security.users(users, dev).loadUserByUsername(username).isEnabled());
-        }
-    }
-
-    @Test
     void browserEntryPointAndRealLoginThenRefund() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk());
-        MockHttpSession buyer = login("a1");
-        mvc.perform(get(ROOT + "/orders/1001").session(buyer)).andExpect(status().isOk())
+        String buyer = login("a1");
+        mvc.perform(get(ROOT + "/orders/1001").header(HttpHeaders.AUTHORIZATION, buyer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].paidMinor").value(299900));
-        MvcResult submitted = mvc.perform(post(ROOT + "/after-sales").session(buyer).with(csrf())
+        MvcResult submitted = mvc.perform(post(ROOT + "/after-sales").header(HttpHeaders.AUTHORIZATION, buyer)
                         .header("Idempotency-Key", "browser").contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("SUBMITTED")).andReturn();
         long id = json.readTree(submitted.getResponse().getContentAsString()).get("id").asLong();
-        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").session(login("s1")).with(csrf())
+        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").header(HttpHeaders.AUTHORIZATION, login("s1"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\",\"expectedVersion\":0}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REFUND_PENDING"));
         new RefundWorker(transactions, gateway).tick();
-        mvc.perform(get(ROOT + "/after-sales/" + id).session(buyer))
+        mvc.perform(get(ROOT + "/after-sales/" + id).header(HttpHeaders.AUTHORIZATION, buyer))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REFUNDED"))
                 .andExpect(jsonPath("$.refundNo").isString());
     }
 
     @Test
-    void deniesAnonymousCrossCustomerWrongRoleAndMissingCsrf() throws Exception {
+    void deniesAnonymousCrossCustomerWrongRoleAndCrossStore() throws Exception {
         long id = start().id();
         mvc.perform(get(ROOT + "/orders/1001")).andExpect(status().isUnauthorized());
-        mvc.perform(get(ROOT + "/orders/1002").with(user("a1").roles("CUSTOMER"))).andExpect(status().isNotFound());
-        mvc.perform(get(ROOT + "/after-sales/" + id).with(user("a2").roles("CUSTOMER"))).andExpect(status().isNotFound());
-        mvc.perform(post(ROOT + "/after-sales").with(user("a1").roles("CUSTOMER"))
-                .header("Idempotency-Key", "csrf-required").contentType(MediaType.APPLICATION_JSON).content(BODY))
-                .andExpect(status().isForbidden());
-        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").with(user("a1").roles("CUSTOMER")).with(csrf())
+        mvc.perform(get(ROOT + "/orders/1002").header(HttpHeaders.AUTHORIZATION, login("a1"))).andExpect(status().isNotFound());
+        mvc.perform(get(ROOT + "/after-sales/" + id).header(HttpHeaders.AUTHORIZATION, login("a2"))).andExpect(status().isNotFound());
+        mvc.perform(post(ROOT + "/after-sales")
+                .header("Idempotency-Key", "auth-required").contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").header(HttpHeaders.AUTHORIZATION, login("a1"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\",\"expectedVersion\":0}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").with(user("s2").roles("STAFF")).with(csrf())
+        mvc.perform(post(ROOT + "/staff/after-sales/" + id + "/decision").header(HttpHeaders.AUTHORIZATION, login("s2"))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"APPROVE\",\"expectedVersion\":0}"))
                 .andExpect(status().isNotFound());
         assertTrue(cases.listStaff("s2", null, 0, 25).isEmpty());
@@ -192,7 +172,7 @@ class AfterSalesIT {
 
     @Test
     void checksEligibilityAndRejectsExpiredSubmission() throws Exception {
-        mvc.perform(post(ROOT + "/after-sales/eligibility").with(user("a1").roles("CUSTOMER")).with(csrf())
+        mvc.perform(post(ROOT + "/after-sales/eligibility").header(HttpHeaders.AUTHORIZATION, login("a1"))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"orderItemId\":10031}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.eligible").value(false))
                 .andExpect(jsonPath("$.reason").value("REFUND_WINDOW_EXPIRED"));
@@ -275,16 +255,53 @@ class AfterSalesIT {
         assertEquals(3, count("audit_log"));
     }
 
-    private MockHttpSession login(String name) throws Exception {
-        MvcResult csrfResult = mvc.perform(get(ROOT + "/auth/csrf")).andExpect(status().isOk()).andReturn();
-        JsonNode token = json.readTree(csrfResult.getResponse().getContentAsString());
-        MockHttpSession session = (MockHttpSession) csrfResult.getRequest().getSession(false);
-        MvcResult result = mvc.perform(post(ROOT + "/auth/login").session(session)
-                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("username", name).param("password", PASSWORD)
-                        .header(token.get("headerName").asText(), token.get("token").asText()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(name)).andReturn();
-        return (MockHttpSession) result.getRequest().getSession(false);
+    @Test
+    void rejectsInvalidCredentialsAndInvalidTokensWithoutSession() throws Exception {
+        mvc.perform(post(ROOT + "/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"a1\",\"password\":\"incorrect\"}"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        String buyer = login("a1");
+        mvc.perform(get(ROOT + "/auth/me").header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
+        int signatureStart = buyer.lastIndexOf('.') + 1;
+        String tampered = buyer.substring(0, signatureStart) + (buyer.charAt(signatureStart) == 'A' ? "B" : "A")
+                + buyer.substring(signatureStart + 1);
+        for (String bearer : List.of("Bearer malformed", tampered)) {
+            mvc.perform(get(ROOT + "/auth/me").header(HttpHeaders.AUTHORIZATION, bearer))
+                    .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+        }
+    }
+
+    @Test
+    void changesToRolesAndEnabledTakeEffectOnAlreadyIssuedTokens() throws Exception {
+        String staff = login("s1");
+        sql.update("UPDATE user_store_role SET role_name='CUSTOMER' WHERE user_id=21");
+        try {
+            mvc.perform(get(ROOT + "/staff/after-sales").header(HttpHeaders.AUTHORIZATION, staff))
+                    .andExpect(status().isForbidden());
+        } finally {
+            sql.update("UPDATE user_store_role SET role_name='STAFF' WHERE user_id=21");
+        }
+        sql.update("UPDATE app_user SET enabled=0 WHERE id=21");
+        try {
+            mvc.perform(get(ROOT + "/auth/me").header(HttpHeaders.AUTHORIZATION, staff))
+                    .andExpect(status().isUnauthorized());
+        } finally {
+            sql.update("UPDATE app_user SET enabled=1 WHERE id=21");
+        }
+    }
+
+    private String login(String name) throws Exception {
+        MvcResult result = mvc.perform(post(ROOT + "/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("username", name, "password", PASSWORD))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value(name))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(1800))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE)).andReturn();
+        assertNull(result.getRequest().getSession(false));
+        return "Bearer " + json.readTree(result.getResponse().getContentAsString()).get("accessToken").asText();
     }
 
     private AfterSaleService.CaseView start() {

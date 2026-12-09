@@ -14,11 +14,11 @@
 
 ## 2. 架构与代码目录
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用、按业务模块划包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring Security 管身份和授权；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
+JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用、按业务模块划包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
 
 ```mermaid
 flowchart LR
-    Web["客户页 / 客服工作台"] --> API["Spring MVC / Security"]
+    Web["客户页 / 客服工作台"] --> API["Spring MVC / JWT 拦截器"]
     API --> Business["订单 / 售后 / 会话"]
     API --> Agent["Spring AI Agent"]
     Agent --> Business
@@ -31,7 +31,7 @@ flowchart LR
 
 | 边界 | 代码职责 |
 |---|---|
-| `identity` | 登录、角色、店铺与用户范围。会话认证先用同源 Cookie，写请求保留 CSRF 防护 |
+| `identity` | 登录、角色、店铺与用户范围。JSON 登录签发 JWT，请求通过 Bearer 令牌认证 |
 | `order` | 订单归属、明细、签收状态、已付金额；先读种子数据 |
 | `aftersales` | 资格校验、确认、工单状态机、审批、退款记录、异步执行 |
 | `conversation` | 会话、消息、SSE、接管；保存用户可见的聊天记录 |
@@ -73,7 +73,7 @@ flowchart LR
 
 | 接口 | 用途 |
 |---|---|
-| `POST /auth/login` | 建立会话；角色和店铺范围由服务端获取 |
+| `POST /auth/login` | JSON 登录并签发 30 分钟 JWT；角色和店铺范围由服务端获取 |
 | `GET /orders/{id}` | 查询本人订单；客服走仅限本店的员工接口 |
 | `POST /after-sales/eligibility` | 给定明细 ID，返回资格、原因、金额和适用规则；仅预检 |
 | `POST /after-sales` | 客户显式确认后提交，带 `Idempotency-Key`，后端重新核验 |

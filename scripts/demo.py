@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Run the M1 API flow against a fresh, local dev instance."""
-import http.cookiejar
 import json
 import os
 import time
@@ -15,17 +14,16 @@ PASSWORD = "123456"
 
 class Browser:
     def __init__(self):
-        self.client = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        )
+        self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.token = None
 
-    def call(self, path, data=None, form=False, key=None):
+    def call(self, path, data=None, key=None):
         headers = {}
+        if self.token and path != "/auth/login":
+            headers["Authorization"] = f"Bearer {self.token}"
         if data is not None:
-            csrf = self.call("/auth/csrf")
-            headers[csrf["headerName"]] = csrf["token"]
-            headers["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
-            data = (urllib.parse.urlencode(data) if form else json.dumps(data)).encode()
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(data).encode()
         if key:
             headers["Idempotency-Key"] = key
         request = urllib.request.Request(BASE + "/api/v1" + path, data=data, headers=headers)
@@ -36,7 +34,7 @@ class Browser:
             raise SystemExit(f"{path}: HTTP {error.code} {error.read().decode()}") from error
 
     def login(self, user):
-        return self.call("/auth/login", {"username": user, "password": PASSWORD}, form=True)
+        self.token = self.call("/auth/login", {"username": user, "password": PASSWORD})["accessToken"]
 
 def main():
     buyer, staff = Browser(), Browser()

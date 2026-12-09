@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
   <title>售后工作台 · ai-after-sales</title>
@@ -24,7 +25,7 @@
 
     <section class="panel login" id="login-panel" hidden>
       <h2>登录</h2>
-      <p class="muted">本地演示账号：客户 a1 / a2，客服 s1 / s2。密码使用启动应用时设置的演示密码。</p>
+      <p class="muted">本地演示账号：客户 a1 / a2，客服 s1 / s2。默认密码：123456（仅供本地演示）。</p>
       <form id="login-form">
         <label>用户名<input name="username" autocomplete="username" required maxlength="80"></label>
         <label>密码<input name="password" type="password" autocomplete="current-password" required></label>

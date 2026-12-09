@@ -5,6 +5,7 @@ const labels = {
   REFUNDED: ['已模拟退款', 'success'], REJECTED: ['审批拒绝', 'review'], REFUND_REVIEW: ['退款待核查', 'review'],
 };
 let profile = null;
+let accessToken = null;
 let generation = 0;
 let caseSignature = '';
 let pending = false;
@@ -21,26 +22,24 @@ class ApiError extends Error {
 }
 async function api(path, options = {}) {
   const response = await fetch(prefix + path, {
-    credentials: 'same-origin',
+    credentials: 'omit',
     cache: 'no-store',
     ...options,
-    headers: { Accept: 'application/json', ...options.headers },
+    headers: {
+      Accept: 'application/json',
+      ...(accessToken && path !== '/auth/login' ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...options.headers,
+    },
   });
   const body = response.headers.get('Content-Type')?.includes('json')
     ? await response.json().catch(() => null) : null;
   if (!response.ok) throw new ApiError(response.status, body);
   return body;
 }
-async function write(path, { form, json, headers = {} } = {}) {
-  const { headerName, token } = await api('/auth/csrf');
-  const init = { method: 'POST', headers: { ...headers, [headerName]: token } };
-  if (form) {
-    init.body = new URLSearchParams(form);
-  } else if (json) {
-    init.headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(json);
-  }
-  return api(path, init);
+async function write(path, { json, headers = {} }) {
+  return api(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(json),
+  });
 }
 function notice(value, error = false) {
   $('notice').textContent = value;
@@ -48,6 +47,7 @@ function notice(value, error = false) {
   $('notice').hidden = !value;
 }
 function setProfile(next) {
+  if (!next) accessToken = null;
   profile = next;
   generation++;
   caseSignature = '';
@@ -204,21 +204,18 @@ $('login-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   void withButton(event.submitter ?? form.querySelector('button[type=submit]'), async (current) => {
-    const account = await write('/auth/login', { form: new FormData(form) });
+    const account = await write('/auth/login', { json: Object.fromEntries(new FormData(form)) });
     if (current !== generation) return;
     form.reset();
-    setProfile(account ?? await api('/auth/me'));
+    accessToken = account.accessToken;
+    setProfile({ username: account.username, roles: account.roles });
     notice('登录成功。');
     await refresh().catch(reportError);
   });
 });
-$('logout').addEventListener('click', (event) => {
-  void withButton(event.currentTarget, async (current) => {
-    await write('/auth/logout');
-    if (current !== generation) return;
-    setProfile(null);
-    notice('已退出。');
-  });
+$('logout').addEventListener('click', () => {
+  setProfile(null);
+  notice('已退出。');
 });
 $('order-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -261,16 +258,8 @@ for (const id of ['refresh-customer', 'refresh-staff']) {
 }
 setInterval(() => {
   if (profile && pending && !document.hidden) {
-    void refresh(true).catch((error) => { if (error.status === 401) reportError(error); });
+    const current = generation;
+    void refresh(true).catch((error) => { if (current === generation && error.status === 401) reportError(error); });
   }
 }, 2500);
-async function start() {
-  try {
-    setProfile(await api('/auth/me'));
-    await refresh();
-  } catch (error) {
-    setProfile(null);
-    if (error.status !== 401) reportError(error);
-  }
-}
-void start();
+setProfile(null);

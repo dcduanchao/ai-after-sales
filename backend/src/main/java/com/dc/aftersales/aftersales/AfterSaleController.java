@@ -7,7 +7,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
-import java.security.Principal;
+import com.dc.aftersales.identity.AuthService.CurrentUser;
+import com.dc.aftersales.identity.RequireRole;
 import java.util.List;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
@@ -25,41 +26,47 @@ public class AfterSaleController {
     private final AfterSaleService service;
     public AfterSaleController(AfterSaleService service) { this.service = service; }
 
+    @RequireRole("CUSTOMER")
     @PostMapping("/after-sales/eligibility")
-    AfterSaleService.Eligibility eligibility(Principal principal, @Valid @RequestBody EligibilityRequest request) {
-        return service.eligibility(principal.getName(), request.orderItemId());
+    AfterSaleService.Eligibility eligibility(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @Valid @RequestBody EligibilityRequest request) {
+        return service.eligibility(user.username(), request.orderItemId());
     }
 
+    @RequireRole("CUSTOMER")
     @PostMapping("/after-sales")
     @ResponseStatus(HttpStatus.CREATED)
-    AfterSaleService.CaseView submit(Principal principal, @Valid @RequestBody Submit request,
+    AfterSaleService.CaseView submit(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @Valid @RequestBody Submit request,
             @RequestHeader(name = "Idempotency-Key", required = false) String key) {
-        return service.submit(principal.getName(), request.orderItemId(), request.reasonCode(), request.remark(), key);
+        return service.submit(user.username(), request.orderItemId(), request.reasonCode(), request.remark(), key);
     }
 
+    @RequireRole("CUSTOMER")
     @GetMapping("/after-sales/{id}")
-    AfterSaleService.CaseView find(Principal principal, @PathVariable long id) {
-        return service.findMine(principal.getName(), id);
+    AfterSaleService.CaseView find(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @PathVariable long id) {
+        return service.findMine(user.username(), id);
     }
 
+    @RequireRole("CUSTOMER")
     @GetMapping("/after-sales")
-    List<AfterSaleService.CaseView> mine(Principal principal, @RequestParam(defaultValue = "0") int offset,
+    List<AfterSaleService.CaseView> mine(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @RequestParam(defaultValue = "0") int offset,
             @RequestParam(defaultValue = "25") int limit) {
         pagination(offset, limit);
-        return service.listMine(principal.getName(), offset, limit);
+        return service.listMine(user.username(), offset, limit);
     }
 
+    @RequireRole("STAFF")
     @GetMapping("/staff/after-sales")
-    List<AfterSaleService.CaseView> staff(Principal principal, @RequestParam(required = false) String status,
+    List<AfterSaleService.CaseView> staff(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int offset, @RequestParam(defaultValue = "25") int limit) {
         pagination(offset, limit);
         if (status != null && !STATUSES.contains(status)) throw ApiProblem.invalid("工单状态无效");
-        return service.listStaff(principal.getName(), status, offset, limit);
+        return service.listStaff(user.username(), status, offset, limit);
     }
 
+    @RequireRole("STAFF")
     @PostMapping("/staff/after-sales/{id}/decision")
-    AfterSaleService.CaseView decide(Principal principal, @PathVariable long id, @Valid @RequestBody Decision decision) {
-        return service.decide(principal.getName(), id, decision.decision(), decision.expectedVersion(), decision.reason());
+    AfterSaleService.CaseView decide(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser user, @PathVariable long id, @Valid @RequestBody Decision decision) {
+        return service.decide(user.username(), id, decision.decision(), decision.expectedVersion(), decision.reason());
     }
 
     private static void pagination(int offset, int limit) {

@@ -14,18 +14,14 @@ spring:
 server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}
-  servlet:
-    session:
-      cookie:
-        http-only: true
-        same-site: lax
-        secure: ${SESSION_COOKIE_SECURE:false}
 management:
   endpoints:
     web:
       exposure:
         include: health
 app:
+  auth:
+    jwt-secret: ${JWT_SECRET:}
   worker:
     enabled: true
     delay-ms: 500

@@ -31,6 +31,7 @@ CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 | `DB_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`；远程数据库改主机、端口或库名 |
 | `MYSQL_USER` | 此专用库的账号 |
 | `MYSQL_PASSWORD` | 该账号的密码 |
+| `JWT_SECRET` | `dev`／`e2e` 可留空，应用重启会生成新密钥；其他环境需配置至少 32 字节的随机密钥（标准 Base64），勿提交到仓库 |
 
 共享配置只含主类、模块和 `dev` profile。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
 
@@ -49,6 +50,13 @@ SET password_hash = '$2a$10$9RSQxq5JkxeGWvOXIxs46u8qdtn3mceEE0K8tydFjD8AdCx83dCb
 WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
   AND (id, username) IN ((11, 'a1'), (12, 'a2'), (21, 's1'), (22, 's2'));
 ```
+
+### 登录接口：JWT + 拦截器
+
+- `POST /api/v1/auth/login`：提交 JSON `{"username":"a1","password":"123456"}`，返回 `accessToken`、`tokenType`、`expiresIn`（秒）、`username`、`roles`。后续请求附带 `Authorization: Bearer <accessToken>`。可用 `GET /api/v1/auth/me` 验证。
+- `AuthController → AuthService / JwtTokens` 负责校验 BCrypt 和签发 JWT；`JwtInterceptor` 验签、检查有效期，并重新查询账号状态和角色。订单归属、店铺范围依然由业务层校验。
+- JWT 有效期 30 分钟；不创建登录 Session，不用登录 Cookie，也不需要 CSRF 令牌。网页只把令牌保留在页面内存，退出、刷新页面或过期后要重新登录。退出只清除本地令牌，不会撤销已经签发的副本；目前无刷新令牌。
+- 对外部署时使用 HTTPS，并在网关对登录请求限流。可在 IDEA Terminal 用 PowerShell 生成密钥：`$key = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($key); [Convert]::ToBase64String($key)`。把生成值填入私有运行配置或部署环境，不要发到日志或聊天。
 
 ### 在 IDEA 运行测试
 

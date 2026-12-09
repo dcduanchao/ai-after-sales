@@ -1,6 +1,10 @@
 # API 契约与测试矩阵
 
-以下均为待实现契约，统一前缀 `/api/v1`。金额是最小货币单位。客户端不得提交买家 ID、退款金额或审批人身份。身份由服务端从登录会话取得；同源 Cookie 配合 CSRF 防护，认证 Cookie 不由前端脚本读取。
+统一前缀 `/api/v1`。金额是最小货币单位。客户端不得提交买家 ID、退款金额或审批人身份。除了登录，所有 API 请求使用 `Authorization: Bearer <accessToken>`；身份由 MVC 拦截器验签后从数据库加载。未通过认证返回 401，角色不符返回 403，越过订单或店铺范围返回 404。
+
+## 登录（已实现）
+
+`POST /auth/login` 提交 JSON `{"username":"a1","password":"123456"}`。成功返回 `accessToken`、`tokenType: "Bearer"`、`expiresIn: 1800`、`username`、`roles`，错误密码返回 401。`GET /auth/me` 使用 Bearer 令牌获取当前账号及角色。没有登录 Session、CSRF 或服务端退出接口；网页退出仅丢弃令牌。
 
 ## 一笔模拟退款
 

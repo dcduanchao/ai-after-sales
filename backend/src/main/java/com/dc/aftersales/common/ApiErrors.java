@@ -1,6 +1,7 @@
 package com.dc.aftersales.common;
 
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -25,6 +26,8 @@ public class ApiErrors {
     }
 
     private ResponseEntity<ErrorBody> response(HttpStatus status, String code, String message) {
-        return ResponseEntity.status(status).body(new ErrorBody(code, message, UUID.randomUUID().toString()));
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(status);
+        if ("UNAUTHENTICATED".equals(code)) response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+        return response.body(new ErrorBody(code, message, UUID.randomUUID().toString()));
     }
 }
