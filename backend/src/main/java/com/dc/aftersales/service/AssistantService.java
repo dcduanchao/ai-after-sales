@@ -3,6 +3,7 @@ package com.dc.aftersales.service;
 import com.dc.aftersales.common.ApiProblem;
 import com.dc.aftersales.dto.CurrentUser;
 import com.dc.aftersales.service.tool.CustomerSupportTools;
+
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -11,8 +12,12 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -23,9 +28,11 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -51,63 +58,113 @@ public class AssistantService {
             """.formatted(RefundRules.WINDOW_DAYS);
 
     public record StreamEvent(String type, String text, String code) {
-        static StreamEvent delta(String text) { return new StreamEvent("delta", text, null); }
-        static StreamEvent marker(String type) { return new StreamEvent(type, null, null); }
-        static StreamEvent error(ApiProblem error) { return new StreamEvent("error", error.getMessage(), error.code()); }
+        static StreamEvent delta(String text) {
+            return new StreamEvent("delta", text, null);
+        }
+
+        static StreamEvent marker(String type) {
+            return new StreamEvent(type, null, null);
+        }
+
+        static StreamEvent error(ApiProblem error) {
+            return new StreamEvent("error", error.getMessage(), error.code());
+        }
     }
 
-    private record Run(ChatModel model, OpenAiChatOptions options, Set<String> allowed, Prompt prompt) { }
+    private record Run(ChatModel model, OpenAiChatOptions options, Set<String> allowed, Prompt prompt) {
+    }
 
-    private final ObjectProvider<ChatModel> models;
+    private final ChatModel models;
+    private final ChatClient client;
     private final OrderService orders;
     private final AfterSaleService cases;
     private final ToolCallingManager toolManager = ToolCallingManager.builder()
             .resolutionFallbackEnabled(false)
-            .toolExecutionExceptionProcessor(error -> { throw unavailable(); })
+            .toolExecutionExceptionProcessor(error -> {
+                throw unavailable();
+            })
             .build();
     private final Semaphore slots = new Semaphore(8);
 
-    public AssistantService(ObjectProvider<ChatModel> models, OrderService orders, AfterSaleService cases) {
+    public AssistantService(ChatModel models, OrderService orders, AfterSaleService cases) {
         this.models = models;
         this.orders = orders;
         this.cases = cases;
+        this.client = ChatClient.builder(models)
+                .defaultSystem(SYSTEM_PROMPT)
+                .defaultAdvisors(
+                        ToolCallingAdvisor.builder().toolCallingManager(
+                                ToolCallingManager.builder()
+                                    .maxCallsPerTool(10)//同一个工具在一次 turn 内最多被调用几次3
+                                    .maxTotalToolCalls(100)//所有工具加起来在一次 turn 内最多被调用几次
+                                    .build())
+                                .build())
+                .build();
     }
 
-    public String answer(CurrentUser user, String message) {
-        ChatModel model = acquireModel();
-        try {
-            return run(prepare(model, user.username(), message));
-        } catch (ApiProblem error) {
-            throw error;
-        } catch (RuntimeException error) {
-            logFailure(error);
-            throw unavailable();
-        } finally {
-            slots.release();
-        }
-    }
+    @Autowired
+    private List<Advisor> sessionService;
+
+//    public String answer(CurrentUser user, String message) {
+//        ChatModel model = acquireModel();
+//        try {
+//            return run(prepare(model, user.username(), message));
+//        } catch (ApiProblem error) {
+//            throw error;
+//        } catch (RuntimeException error) {
+//            logFailure(error);
+//            throw unavailable();
+//        } finally {
+//            slots.release();
+//        }
+//    }
 
     public Flux<StreamEvent> stream(CurrentUser user, String message) {
-        return Flux.using(this::acquireModel,
-                        model -> Flux.just(StreamEvent.marker("start")).concatWith(Flux.defer(() -> {
-                            Run run = prepare(model, user.username(), message);
-                            return streamRound(run, run.prompt(), 0, MAX_TOOL_CALLS);
-                        })),
-                        model -> slots.release())
-                .subscribeOn(Schedulers.boundedElastic())
-                .timeout(Duration.ofSeconds(75))
-                .onErrorResume(error -> {
-                    if (error instanceof ApiProblem problem) return Flux.just(StreamEvent.error(problem));
-                    logFailure(error);
-                    return Flux.just(StreamEvent.error(unavailable()));
-                });
+        if(this.client==null){
+            ApiProblem apiProblem = new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
+            return  Flux.just(StreamEvent.error(apiProblem));
+        }
+        CustomerSupportTools customerSupportTools = new CustomerSupportTools(user.username(), orders, cases);
+
+        return Flux.concat(
+                Flux.just(StreamEvent.marker("start")),
+                client.prompt()
+                        .user(message)
+                        .advisors(sessionService)
+                        .advisors(SessionAdvisors.session(user.username()))
+                        .tools(customerSupportTools)
+                        .stream()
+                        .content()
+//                        .doOnNext(r->{
+//                            System.out.println(r);
+//                        })
+                        .map(StreamEvent::delta),
+                Flux.just(StreamEvent.marker("done"))
+        );
+
+
+//        return Flux.using(this::acquireModel,
+//                        model -> Flux.just(StreamEvent.marker("start")).concatWith(Flux.defer(() -> {
+//                            Run run = prepare(model, user.username(), message);
+//                            return streamRound(run, run.prompt(), 0, MAX_TOOL_CALLS);
+//                        })),
+//                        model -> slots.release())
+//                .subscribeOn(Schedulers.boundedElastic())
+//                .timeout(Duration.ofSeconds(75))
+//                .onErrorResume(error -> {
+//                    if (error instanceof ApiProblem problem) return Flux.just(StreamEvent.error(problem));
+//                    logFailure(error);
+//                    return Flux.just(StreamEvent.error(unavailable()));
+//                });
     }
 
-    private ChatModel acquireModel() {
-        ChatModel model = models.getIfAvailable();
-        if (model == null) throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
-        if (!slots.tryAcquire()) throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS, "AI_BUSY", "智能客服繁忙，请稍后再试");
-        return model;
+    private ChatClient acquireModel() {
+
+        if (models == null || this.client==null)
+            throw new ApiProblem(HttpStatus.SERVICE_UNAVAILABLE, "AI_NOT_ENABLED", "智能客服暂未启用");
+        if (!slots.tryAcquire())
+            throw new ApiProblem(HttpStatus.TOO_MANY_REQUESTS, "AI_BUSY", "智能客服繁忙，请稍后再试");
+        return client;
     }
 
     private Run prepare(ChatModel model, String username, String message) {
@@ -161,7 +218,8 @@ public class AssistantService {
                     }
                     int remaining = checkTools(output, run.allowed(), round, remainingCalls);
                     Flux<StreamEvent> next = streamRound(run, nextPrompt(run, prompt, response), round + 1, remaining);
-                    if (emittedText.get() && !toolRound.get()) return Flux.concat(Flux.just(StreamEvent.marker("reset")), next);
+                    if (emittedText.get() && !toolRound.get())
+                        return Flux.concat(Flux.just(StreamEvent.marker("reset")), next);
                     return next;
                 }).subscribeOn(Schedulers.boundedElastic()));
     }
