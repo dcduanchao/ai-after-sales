@@ -1,18 +1,61 @@
 # ai-after-sales
 
-电商售后客服系统。用一笔模拟退款贯穿订单、工单、审批、异步处理与人工接管，随后接入 Spring AI 的工具调用、会话和 RAG。
+电商售后客服系统。M0–M1 实现客户查单、提交售后、客服审批／拒绝、异步模拟退款和进度查询。**不会调用真实支付系统，也不需要模型密钥。**
 
-**当前阶段：设计。** 本文档包不是可运行应用，命令、接口和测试均为待实现契约。首版不接真实支付，不导入客户数据，不改动 my-ai-agent。
+```text
+ai-after-sales/
+├── frontend/   # 原生 HTML/CSS/JS，打成静态资源 JAR
+├── backend/    # Spring Boot MVC、Security、JDBC、Flyway、MySQL
+├── scripts/    # 用实际 HTTP 跑一笔模拟退款
+└── docs/
+```
 
-## 开发入口
+## 本地运行（JDK 21 + Docker Compose）
 
-| 文档 | 内容 |
-|---|---|
-| [完整开发方案](docs/development-plan.md) | MVP、模块架构、状态机、表、接口、AI 接入与六个里程碑 |
-| [M0–M1 开工清单](docs/m0-m1-backlog.md) | 空仓库到首笔退款的任务拆分、演示种子数据和验收命令 |
-| [业务约束与数据设计](docs/domain-and-storage.md) | 退款资格、DDL 约束、事务与并发、不确定结果对账 |
-| [API 契约与测试矩阵](docs/api-and-acceptance.md) | 示例请求、HTTP 语义、SSE、离线与联调验收 |
+1. 复制 `.env.example` 为 `.env`，填入独立的 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD` 和 `DEMO_PASSWORD`。演示口令要求不少于 8 字符且不超过 72 UTF-8 字节。`.env` 只给 Compose，不会自动给 Maven/Java 加载。
+2. 启动数据库：`docker compose up -d --wait mysql`。端口默认只绑定本机。首次启动后 Flyway 自动迁移。
+3. 构建并启用 dev 配置。示例命令中的占位符替换成与 `.env` 一致的值；不要提交口令。
 
-## 技术选型
+### Windows PowerShell
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0。模块化单体；Spring MVC、Spring Security、MySQL 8.4、Flyway、Spring JDBC、JUnit、Testcontainers。Spring AI 从 M2 引入，Qdrant 与 Ollama 从 M3 引入。UI 只做同源的客户页与客服工作台，优先普通 HTML/JS，后续需要时再换 Vue。
+```powershell
+.\mvnw.cmd -B -DskipITs package
+$env:MYSQL_PASSWORD = '<本地应用数据库口令>'
+$env:DEMO_PASSWORD = '<本地演示口令>'
+java -jar backend/target/backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
+```
+
+### Bash
+
+```bash
+./mvnw -B -DskipITs package
+read -rsp 'MySQL password: ' MYSQL_PASSWORD; echo; export MYSQL_PASSWORD
+read -rsp 'Demo password: ' DEMO_PASSWORD; echo; export DEMO_PASSWORD
+java -jar backend/target/backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
+```
+
+浏览器打开 `http://127.0.0.1:8080/`。如修改 MySQL 端口或库名，同时设置 `DB_URL`，并保留 JDBC 的 UTC 参数。默认只绑定本机；不要把 dev 演示账号暴露到公网。启动后可访问 `/actuator/health`。
+
+### 演示账号与订单
+
+| 用户名 | 职责 | 数据 |
+|---|---|---|
+| `a1` | 客户 | 订单 **1001** 可申请；**1003** 已超期 |
+| `a2` | 客户 | 订单 **1002** 可申请；不能读取 1001 |
+| `s1` | 店铺 A 客服 | 可审批店铺 A 工单 |
+| `s2` | 店铺 B 客服 | 不可查看或审批店铺 A 工单 |
+
+口令为首次初始化时配置的 `DEMO_PASSWORD`。前端可用同一窗口分别登录两个角色，也可用另一浏览器会话独立登录。申请后记下工单 ID，审批返回「待退款」，稍后刷新为「已退款」。也可运行 `python scripts/demo.py`，脚本使用两套 Cookie、真实 CSRF 和两套角色走完一次流程。演示数据不自动覆写；同一明细成功退款后不能再退。重跑需使用另一个未退款明细或另建临时演示库，勿重置本地已有数据。首次种子时间基于启动时钟；本地已有演示库不刷新签收时间。
+
+## 验证
+
+- `./mvnw -B verify`（Windows：`.\mvnw.cmd -B verify`）执行单元与真实 MySQL 集成测试。默认通过 Testcontainers 创建一次性库，需要 Docker。使用其他一次性 MySQL 8.4 时可设 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD`；外部测试库名必须是 `after_sales_it`；测试会清空该库中的售后测试表，**严禁指向业务库**。
+- `-DskipITs` 只跳过集成测试，供本地打包，不能作为完整验收记录。
+- CI 在 Ubuntu 上执行 `verify`，不启动 AI、Qdrant 或 Redis。测试覆盖登录与 CSRF、权限、重复提交、审批竞争、网关成功后崩溃恢复。
+- `REFUND_REVIEW` 表示需要人工核查，不等同于失败或退款完成。M1 不开放任意重放／人工强制退款接口。
+
+## 设计文档
+
+[完整方案](docs/development-plan.md) · [M0–M1 开工清单](docs/m0-m1-backlog.md) · [数据设计](docs/domain-and-storage.md) · [API 与验收矩阵](docs/api-and-acceptance.md)
+
+技术栈：JDK 21、Spring Boot 4.2.0、MySQL 8.4。Spring AI 2.1.0 从 M2 开始引入。

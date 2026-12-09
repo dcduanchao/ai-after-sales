@@ -1,0 +1,82 @@
+package com.dc.aftersales.identity;
+
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.util.UUID;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.provisioning.JdbcUserDetailsManager;
+import org.springframework.security.web.SecurityFilterChain;
+import tools.jackson.databind.ObjectMapper;
+import javax.sql.DataSource;
+
+@Configuration
+public class SecurityConfig {
+    @Bean
+    UserDetailsService users(DataSource source) {
+        JdbcUserDetailsManager manager = new JdbcUserDetailsManager(source);
+        manager.setUsersByUsernameQuery("SELECT username,password_hash,enabled FROM app_user WHERE username=?");
+        manager.setAuthoritiesByUsernameQuery("""
+                SELECT DISTINCT a.username,CONCAT('ROLE_',r.role_name)
+                FROM app_user a JOIN user_store_role r ON r.user_id=a.id WHERE a.username=?
+                """);
+        return manager;
+    }
+
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    SecurityFilterChain security(HttpSecurity http, ObjectMapper mapper) throws Exception {
+        http.authorizeHttpRequests(rules -> rules
+                .requestMatchers("/", "/index.html", "/app.js", "/styles.css", "/style.css", "/favicon.ico",
+                        "/actuator/health", "/api/v1/auth/csrf", "/api/v1/auth/login", "/error").permitAll()
+                .requestMatchers("/api/v1/staff/**").hasRole("STAFF")
+                .requestMatchers("/api/v1/orders/**", "/api/v1/after-sales/**").hasRole("CUSTOMER")
+                .anyRequest().authenticated());
+        http.requestCache(cache -> cache.disable());
+        http.exceptionHandling(errors -> errors
+                .authenticationEntryPoint((request, response, error) -> error(response, 401, "UNAUTHENTICATED", "请先登录"))
+                .accessDeniedHandler((request, response, failure) -> {
+                    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                    if ((auth == null || auth instanceof AnonymousAuthenticationToken)
+                            && !request.getServletPath().equals("/api/v1/auth/login")) {
+                        error(response, 401, "UNAUTHENTICATED", "请先登录");
+                    } else {
+                        error(response, 403, "FORBIDDEN", "权限不足或 CSRF 令牌无效");
+                    }
+                }));
+        http.formLogin(login -> login.loginProcessingUrl("/api/v1/auth/login")
+                .successHandler((request, response, auth) -> {
+                    response.setContentType("application/json");
+                    mapper.writeValue(response.getOutputStream(), profile(auth));
+                })
+                .failureHandler((request, response, failure) -> error(response, 401, "INVALID_CREDENTIALS", "用户名或密码错误")));
+        http.logout(logout -> logout.logoutUrl("/api/v1/auth/logout")
+                .logoutSuccessHandler((request, response, auth) -> response.setStatus(204)));
+        return http.build();
+    }
+
+    static AuthController.Profile profile(Authentication auth) {
+        return new AuthController.Profile(auth.getName(),
+                auth.getAuthorities().stream().map(GrantedAuthority::getAuthority)
+                        .map(role -> role.replaceFirst("^ROLE_", "")).sorted().toList());
+    }
+
+    private static void error(HttpServletResponse response, int status, String code, String message) throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().printf("{\"code\":\"%s\",\"message\":\"%s\",\"traceId\":\"%s\"}",
+                code, message, UUID.randomUUID());
+    }
+}
