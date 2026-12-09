@@ -79,8 +79,9 @@ class AfterSalesIT {
             registry.add("spring.datasource.username", () -> user);
             registry.add("spring.datasource.password", () -> password);
         } else {
-            MySQLContainer db = new MySQLContainer("mysql:8.4");
+            MySQLContainer db = new MySQLContainer(System.getenv().getOrDefault("M1_TEST_MYSQL_IMAGE", "mysql:8.4"));
             db.withDatabaseName("after_sales_it");
+            db.withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
             db.start();
             registry.add("spring.datasource.url", db::getJdbcUrl);
             registry.add("spring.datasource.username", db::getUsername);
@@ -191,6 +192,16 @@ class AfterSalesIT {
         cases.decide("s1", id, "REJECT", 0, "缺少材料");
         assertEquals("缺少材料", cases.findMine("a1", id).decisionReason());
         assertEquals(0, count("refund"));
+    }
+
+    @Test
+    void twoWorkersCannotClaimTheSameOutboxEvent() throws Exception {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        List<Object> outcomes = parallel(
+                () -> transactions.claim().isPresent(), () -> transactions.claim().isPresent());
+        assertEquals(1, outcomes.stream().filter(Boolean.TRUE::equals).count());
+        assertEquals(1, sql.queryForObject("SELECT attempts FROM outbox_event WHERE event_type='RefundRequested'", Integer.class));
     }
 
     @Test

@@ -22,6 +22,7 @@ public class MockRefundGateway {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Receipt execute(String number, long amount, String currency) {
+        if (amount <= 0) throw new IllegalArgumentException("Refund amount must be positive");
         jdbc.sql("""
                 INSERT INTO mock_refund_ledger(refund_no,amount_minor,currency,gateway_reference,created_at)
                 VALUES(:no,:amount,:currency,:ref,:now) ON DUPLICATE KEY UPDATE refund_no=refund_no
