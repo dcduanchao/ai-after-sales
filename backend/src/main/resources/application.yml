@@ -38,3 +38,5 @@ app:
 mybatis-plus:
   configuration:
     local-cache-scope: STATEMENT
+  type-aliases-package: com.dc.entity
+  mapper-locations: classpath:mapper/*.xml

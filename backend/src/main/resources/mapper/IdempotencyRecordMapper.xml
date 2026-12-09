@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dc.mapper.IdempotencyRecordMapper">
+
+    <resultMap id="BaseResultMap" type="com.dc.entity.IdempotencyRecord">
+            <id property="id" column="id" />
+            <result property="actorId" column="actor_id" />
+            <result property="operationName" column="operation_name" />
+            <result property="requestKey" column="request_key" />
+            <result property="requestHash" column="request_hash" />
+            <result property="caseId" column="case_id" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,actor_id,operation_name,request_key,request_hash,case_id
+    </sql>
+</mapper>

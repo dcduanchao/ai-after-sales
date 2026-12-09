@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dc.mapper.AuditLogMapper">
+
+    <resultMap id="BaseResultMap" type="com.dc.entity.AuditLog">
+            <id property="id" column="id" />
+            <result property="aggregateId" column="aggregate_id" />
+            <result property="actorId" column="actor_id" />
+            <result property="stateBefore" column="state_before" />
+            <result property="stateAfter" column="state_after" />
+            <result property="reason" column="reason" />
+            <result property="traceId" column="trace_id" />
+            <result property="createdAt" column="created_at" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,aggregate_id,actor_id,state_before,state_after,reason,
+        trace_id,created_at
+    </sql>
+</mapper>

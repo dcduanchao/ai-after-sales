@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dc.mapper.MockRefundLedgerMapper">
+
+    <resultMap id="BaseResultMap" type="com.dc.entity.MockRefundLedger">
+            <id property="id" column="id" />
+            <result property="refundNo" column="refund_no" />
+            <result property="amountMinor" column="amount_minor" />
+            <result property="currency" column="currency" />
+            <result property="gatewayReference" column="gateway_reference" />
+            <result property="createdAt" column="created_at" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,refund_no,amount_minor,currency,gateway_reference,created_at
+    </sql>
+</mapper>

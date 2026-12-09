@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dc.mapper.SalesOrderMapper">
+
+    <resultMap id="BaseResultMap" type="com.dc.entity.SalesOrder">
+            <id property="id" column="id" />
+            <result property="storeId" column="store_id" />
+            <result property="buyerId" column="buyer_id" />
+            <result property="orderNo" column="order_no" />
+            <result property="createdAt" column="created_at" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,store_id,buyer_id,order_no,created_at
+    </sql>
+</mapper>

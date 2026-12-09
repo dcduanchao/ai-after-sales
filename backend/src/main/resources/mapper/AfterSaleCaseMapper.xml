@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dc.mapper.AfterSaleCaseMapper">
+
+    <resultMap id="BaseResultMap" type="com.dc.entity.AfterSaleCase">
+            <id property="id" column="id" />
+            <result property="orderItemId" column="order_item_id" />
+            <result property="storeId" column="store_id" />
+            <result property="buyerId" column="buyer_id" />
+            <result property="reasonCode" column="reason_code" />
+            <result property="remark" column="remark" />
+            <result property="status" column="status" />
+            <result property="amountMinor" column="amount_minor" />
+            <result property="currency" column="currency" />
+            <result property="ruleVersion" column="rule_version" />
+            <result property="version" column="version" />
+            <result property="createdAt" column="created_at" />
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id,order_item_id,store_id,buyer_id,reason_code,remark,
+        status,amount_minor,currency,rule_version,version,
+        created_at
+    </sql>
+</mapper>
