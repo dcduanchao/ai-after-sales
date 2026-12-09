@@ -5,6 +5,9 @@ spring:
     url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${MYSQL_USER:after_sales}
     password: ${MYSQL_PASSWORD}
+  sql:
+    init:
+      mode: never
   mvc:
     problemdetails:
       enabled: false
@@ -26,3 +29,7 @@ app:
   worker:
     enabled: true
     delay-ms: 500
+
+mybatis-plus:
+  configuration:
+    local-cache-scope: STATEMENT
