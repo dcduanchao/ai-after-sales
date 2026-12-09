@@ -15,17 +15,17 @@
 
 ## 最小表约束
 
-| 表 | 主外键与关键索引 |
+| 表 | 关联字段与关键索引 |
 |---|---|
 | app_user / store / user_store_role | 主键 id；登录名唯一；关联表唯一 (user_id, store_id, role) |
 | sales_order / sales_order_item | 订单号在店铺内唯一；明细关联订单；客户读侧索引 (buyer_id, created_at, id) |
-| after_sale_case | 明细外键、店铺与买家、规则版本、金额与币种、version；索引 (order_item_id, status)、(store_id, status, created_at, id) |
+| after_sale_case | 订单明细 ID、店铺与买家、规则版本、金额与币种、version；索引 (order_item_id, status)、(store_id, status, created_at, id) |
 | refund | case_id 唯一、refund_no 唯一；保存实际结果状态及流水，不依赖 Outbox 推断退款结果 |
 | idempotency_record | 唯一 (actor_id, operation, request_key)，保存请求摘要与结果引用；成功才随业务事务固化 |
 | outbox_event | 唯一 (aggregate_id, event_type, aggregate_version)，索引 (status, next_attempt_at, id)；租约 token 和到期时间 |
 | audit_log | 追加写；索引 (aggregate_type, aggregate_id, created_at, id)；操作者、变更、trace_id |
 
-所有主键和外键的类型统一。金额非负且退款不能超过实付，由应用规则与持久化约束共同保证；时间按 UTC 保存。订单明细是退款并发控制锚点。事务内在同一加锁路径下做资格和重复检查，全部写入口遵守同一锁顺序；审批另用条件更新与退款唯一约束。涉及重复键并发时，重复方按唯一键读取已提交记录后再核对摘要，不依赖“先查是否存在”保证唯一。
+所有表使用自增 BIGINT id 作为唯一主键。关联通过 ID 字段表示，数据库不创建外键约束；关联有效性由服务层校验，防重仍由业务唯一索引保障。金额非负且退款不能超过实付，由应用规则与持久化约束共同保证；时间按 UTC 保存。订单明细是退款并发控制锚点。事务内在同一加锁路径下做资格和重复检查，全部写入口遵守同一锁顺序；审批另用条件更新与退款唯一约束。涉及重复键并发时，重复方按唯一键读取已提交记录后再核对摘要，不依赖“先查是否存在”保证唯一。
 
 ## 异步执行和故障窗口
 

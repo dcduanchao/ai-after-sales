@@ -14,7 +14,7 @@
 
 ## 2. 架构与代码目录
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用、按业务模块划包。MySQL + Flyway 存业务数据，Spring Security 管身份和授权；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
+JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用、按业务模块划包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring Security 管身份和授权；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
 
 ```mermaid
 flowchart LR
@@ -98,7 +98,7 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 
 | 里程碑 | 输出及验收门槛 |
 |---|---|
-| M0：工程骨架 | 创建新项目、MySQL Compose、Flyway、测试配置、示例环境变量和种子账号；不启动模型即可 `mvnw verify` |
+| M0：工程骨架 | 创建新项目、MySQL Compose、手动初始化 SQL、测试配置、示例环境变量和种子账号；不启动模型即可 `mvnw verify` |
 | M1：业务可用 | 订单查询 → 首次提交 → 人工审批 → Worker 模拟退款 → 查到结果。测订单越权、非法流转、重复键、换键并发提交和并发审批 |
 | M2：会话可用 | 登录后可聊天、刷新可查历史、人工接管不和 AI 同时回答；Mock 模型超时与结构化输出异常 |
 | M3：政策问答 | 两家店、两版政策可复现；答案可核对出处，旧版本和他店政策不串；空检索与冲突转人工 |
@@ -111,7 +111,7 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 
 只交付 **M0 + M1 的最小切片**，不加 Spring AI 或 Qdrant 依赖：
 
-1. 初始化 Maven、MySQL Compose、Flyway 和两个种子用户角色，放入同店一张已签收订单、另一个客户的一张订单。
+1. 初始化 Maven、MySQL Compose、手动初始化 SQL 和两个种子用户角色，放入同店一张已签收订单、另一个客户的一张订单。
 2. 实现 `GET /orders/{id}`、`POST /after-sales`、`POST /staff/after-sales/{id}/decision`、`GET /after-sales/{id}`。
 3. 用 Outbox 和模拟网关跑通一笔真实持久化的模拟退款；README 给出启动与完整请求顺序。
 4. PR 验收记录：JDK 21 构建结果、测试数、跳过项；重点验证跨客户查询被拒、重复提交只产生一张工单、重复审批只产生一笔退款，以及退款完成后换键重提也被拒。代码使用显式 Java 类型，不用 `var`。

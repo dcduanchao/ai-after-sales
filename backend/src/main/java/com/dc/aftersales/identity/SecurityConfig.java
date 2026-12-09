@@ -13,22 +13,22 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.provisioning.JdbcUserDetailsManager;
+import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
 import tools.jackson.databind.ObjectMapper;
-import javax.sql.DataSource;
 
 @Configuration
 public class SecurityConfig {
     @Bean
-    UserDetailsService users(DataSource source) {
-        JdbcUserDetailsManager manager = new JdbcUserDetailsManager(source);
-        manager.setUsersByUsernameQuery("SELECT username,password_hash,enabled FROM app_user WHERE username=?");
-        manager.setAuthoritiesByUsernameQuery("""
-                SELECT DISTINCT a.username,CONCAT('ROLE_',r.role_name)
-                FROM app_user a JOIN user_store_role r ON r.user_id=a.id WHERE a.username=?
-                """);
-        return manager;
+    UserDetailsService users(UserMapper users) {
+        return username -> {
+            UserRow row = users.byUsername(username);
+            if (row == null) throw new UsernameNotFoundException("Unknown user");
+            return User.withUsername(row.getUsername()).password(row.getPasswordHash())
+                    .disabled(!Boolean.TRUE.equals(row.getEnabled()))
+                    .roles(users.roles(row.getId()).toArray(String[]::new)).build();
+        };
     }
 
     @Bean

@@ -1,81 +1,50 @@
 # ai-after-sales
 
-电商售后客服系统。M0–M1 实现客户查单、提交售后、客服审批／拒绝、异步模拟退款和进度查询。**不会调用真实支付系统，也不需要模型密钥。** 数据库开发基线是 MySQL 5.7.44，8.4 仅作兼容回归；已有 5.7 不必为了这个练习升级。
+电商售后客服系统。M0–M1 实现客户查单、售后申请、人工审批和异步模拟退款，不调用真实支付，也不需要模型密钥。
 
-```text
-ai-after-sales/
-├── frontend/   # 原生 HTML/CSS/JS，打成静态资源 JAR
-├── backend/    # Spring Boot MVC、Security、JDBC、Flyway、MySQL
-├── scripts/    # 用实际 HTTP 跑一笔模拟退款
-└── docs/
-```
+- `frontend`：原生 HTML/CSS/JS，通过 Maven 模块提供同源静态资源。
+- `backend`：JDK 21、Spring Boot 4.2.0、MyBatis-Plus 3.5.18、MySQL 5.7.44。MySQL JDBC 驱动保留；不使用 Flyway。
+- [MySQL 5.7 建表 SQL](backend/src/main/resources/db/schema/mysql57.sql)：唯一建表 SQL，11 张表统一使用自增 `id`；关联字段不建外键约束。表和字段均有中文注释，业务唯一索引继续用于防重。应用默认不自动建表或升级表结构。
 
-## 本地运行（JDK 21 + Docker Compose）
+## 用 IntelliJ IDEA 开发和运行
 
-1. 复制 `.env.example` 为 `.env`，填入独立的 `MYSQL_PASSWORD`、`MYSQL_ROOT_PASSWORD` 和 `DEMO_PASSWORD`。演示口令要求不少于 8 字符且不超过 72 UTF-8 字节。`.env` 只给 Compose，不会自动给 Maven/Java 加载。
-2. 启动数据库：`docker compose up -d --wait mysql`。端口默认只绑定本机。首次启动后 Flyway 自动迁移。
-3. 构建并启用 dev 配置。示例命令中的占位符替换成与 `.env` 一致的值；不要提交口令。
+### 1. 导入两个 Maven 模块
 
-### Windows PowerShell
+在 IDEA 选 **File → Open**，打开仓库根目录的 `pom.xml`，选择作为项目打开。等待 Maven 同步，确认左侧能看到 `frontend` 与 `backend`。在 **Project Structure → Project** 选 JDK 21，在 **Settings → Build Tools → Maven → Runner** 将 JRE 设置为 Project SDK。
 
-```powershell
-.\mvnw.cmd -B -DskipITs package
-$env:MYSQL_PASSWORD = '<本地应用数据库口令>'
-$env:DEMO_PASSWORD = '<本地演示口令>'
-java -jar backend/target/backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
-```
+### 2. 在 IDEA 初始化 MySQL 5.7
 
-### Bash
-
-```bash
-./mvnw -B -DskipITs package
-read -rsp 'MySQL password: ' MYSQL_PASSWORD; echo; export MYSQL_PASSWORD
-read -rsp 'Demo password: ' DEMO_PASSWORD; echo; export DEMO_PASSWORD
-java -jar backend/target/backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=dev
-```
-
-浏览器打开 `http://127.0.0.1:8080/`。如修改 MySQL 端口或库名，同时设置 `DB_URL`，并保留 JDBC 的 UTC 参数。默认只绑定本机；不要把 dev 演示账号暴露到公网。启动后可访问 `/actuator/health`。
-
-## 已有 MySQL 5.7（不需要 Docker）
-
-用有权限的账号在 **5.7.44** 实例上新建专用空库，不使用现有业务库：
+打开 **View → Tool Windows → Database**，新增 **MySQL** 数据源，填写你的本机或测试数据库连接。使用数据库管理账号新建空库：
 
 ```sql
 CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-用该库专属的账号配置 `MYSQL_USER`、`MYSQL_PASSWORD` 和 `DEMO_PASSWORD`，再运行上面的 Maven 构建与 JAR 启动命令。PowerShell 中，数据库地址示例：
+选中 `after_sales`，用 SQL Console 运行 [mysql57.sql](backend/src/main/resources/db/schema/mysql57.sql) 全部内容，确认执行目标是这个专用空库。运行后刷新表，在列详情中可以看到中文注释。建完表后，应用平时只需要该库的读写权限。**已有表的库不要重跑建表脚本，尤其不要为了加注释删除数据。** 旧版若已经留下迁移历史表，新应用不会读取、修改或删除它；本次没有对你的库执行任何 SQL。IDEA 没有 Database 窗口时，可在 IDEA 的 Terminal 使用 MySQL 客户端执行同一文件。
 
-```powershell
-$env:DB_URL = 'jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true'
-```
+### 3. 运行后端和前端
 
-Flyway 对空库自动应用兼容基线；已经执行过 V1 或 B1 的数据库保留原迁移，只追加 Outbox 索引，不修改服务器全局设置，也不需要 SUPER 权限。请勿对已有业务库开启 `baseline-on-migrate`。新库建表显式使用 InnoDB / utf8mb4，金额列使用 5.7 支持的 `BIGINT UNSIGNED`；退款金额仍由 Java 读取订单实付并校验，不靠 5.7 不执行的 `CHECK`。退款 Worker 使用 5.7 可用的短行锁事务，网关调用在锁释放后执行。不要把 MySQL 8.4 的数据卷换成 5.7 镜像使用。若想用 5.7 镜像另起完全隔离的演示实例，使用默认的 `MYSQL_IMAGE=mysql:5.7.44`，另设新的 Compose 项目名、数据卷和独立端口。
+在顶部运行配置选 **AI After Sales (dev)** → **Edit Configurations**，本机填写环境变量：
 
-### 演示账号与订单
+| 变量 | 值 |
+|---|---|
+| `DB_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`；远程数据库改主机、端口或库名 |
+| `MYSQL_USER` | 此专用库的账号 |
+| `MYSQL_PASSWORD` | 该账号的密码 |
+| `DEMO_PASSWORD` | 仅供本地演示账号首次初始化，至少 8 字符、最多 72 UTF-8 字节 |
 
-| 用户名 | 职责 | 数据 |
-|---|---|---|
-| `a1` | 客户 | 订单 **1001** 可申请；**1003** 已超期 |
-| `a2` | 客户 | 订单 **1002** 可申请；不能读取 1001 |
-| `s1` | 店铺 A 客服 | 可审批店铺 A 工单 |
-| `s2` | 店铺 B 客服 | 不可查看或审批店铺 A 工单 |
+共享配置只含主类、模块和 `dev` profile。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
 
-口令为首次初始化时配置的 `DEMO_PASSWORD`。前端可用同一窗口分别登录两个角色，也可用另一浏览器会话独立登录。申请后记下工单 ID，审批返回「待退款」，稍后刷新为「已退款」。也可运行 `python scripts/demo.py`，脚本使用两套 Cookie、真实 CSRF 和两套角色走完一次流程。演示数据不自动覆写；同一明细成功退款后不能再退。重跑需使用另一个未退款明细或另建临时演示库，勿重置本地已有数据。首次种子时间基于启动时钟；本地已有演示库不刷新签收时间。
+### 4. 演示和测试
 
-## 验证
+用本地演示密码登录 `a1`，从订单 **1001** 提交售后；再用店铺 A 客服 `s1` 审批。刷新工单，状态从待退款变成已退款。`a2` 只能查自己的 **1002**；`s2` 不能审批店铺 A。`1003` 用于演示超期。首次种子写入受 `dev` profile 控制，不覆盖已有账号、口令和订单。
 
-- `./mvnw -B verify`（Windows：`.\mvnw.cmd -B verify`）执行单元与真实 MySQL 集成测试。默认通过 Testcontainers 创建一次性 MySQL 5.7.44；用 `M1_TEST_MYSQL_IMAGE=mysql:8.4` 可跑兼容回归，需要 Docker。使用其他一次性 MySQL 5.7.44 或 8.4 时可设 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD`；外部测试库名必须是 `after_sales_it`；测试会清空该库中的售后测试表，**严禁指向业务库**。
-- `-DskipITs` 只跳过集成测试，供本地打包，不能作为完整验收记录。
-- CI 在 Ubuntu 上分别对 MySQL 5.7.44 和 8.4 执行 `verify`，不启动 AI、Qdrant 或 Redis。测试覆盖登录与 CSRF、权限、重复提交、审批竞争、网关成功后崩溃恢复。
-- `REFUND_REVIEW` 表示需要人工核查，不等同于失败或退款完成。M1 不开放任意重放／人工强制退款接口。
+- **规则单测：** 在 IDEA 打开 `RefundRulesTest` 并点击绿色运行箭头。
+- **真实 MySQL 集成测试：** 用 IDEA 新建专用空库 `after_sales_it`，不能使用日常演示库或业务库。在 `AfterSalesIT` 的临时运行配置设置 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD` 后运行；测试自行在该空库建表并清理测试记录。每次需新空测试库，或在确认无用且确认是自己的测试库后重置。未设置外部连接时，集成测试默认尝试 Testcontainers，需 Docker。
+- **打包：** 在 IDEA 的 Maven 窗口选根项目 **Lifecycle → package**。有 Docker 时直接选根项目 **verify** 可运行全部测试。
 
-## SQL 开发约定
+## 数据访问和 SQL
 
-后续迁移与业务查询以 MySQL 5.7 为下限，不使用 `SKIP LOCKED`、CTE、窗口函数或仅 MySQL 8 可用的排序规则／约束。旧库已应用的 Flyway 脚本不回改；新变化用后续版本迁移。
+通用单表写入、查找用 MyBatis-Plus `BaseMapper`；范围查询、`FOR UPDATE`、审批条件更新、Outbox 与模拟网关台账使用参数化 Mapper SQL。事务仍在业务服务层。新 SQL 保持 MySQL 5.7 兼容，不使用 8.x 专有锁语法或窗口函数。日常开发默认 5.7.44，8.4 仅作兼容回归；已有 8.4 数据卷不可直接降级给 5.7 使用。
 
-## 设计文档
-
-[完整方案](docs/development-plan.md) · [M0–M1 开工清单](docs/m0-m1-backlog.md) · [数据设计](docs/domain-and-storage.md) · [API 与验收矩阵](docs/api-and-acceptance.md)
-
-技术栈：JDK 21、Spring Boot 4.2.0、MySQL 5.7.44（8.4 兼容回归）。Spring AI 2.1.0 从 M2 开始引入。
+[完整开发方案](docs/development-plan.md) · [M0–M1 开工清单](docs/m0-m1-backlog.md) · [业务与存储](docs/domain-and-storage.md) · [API 与验收](docs/api-and-acceptance.md)

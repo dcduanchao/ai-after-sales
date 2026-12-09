@@ -1,22 +1,20 @@
 package com.dc.aftersales.identity;
 
 import com.dc.aftersales.common.ApiProblem;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class Actors {
-    private final JdbcClient jdbc;
-    public Actors(JdbcClient jdbc) { this.jdbc = jdbc; }
+    private final UserMapper users;
+    public Actors(UserMapper users) { this.users = users; }
 
     public long id(String username) {
-        return jdbc.sql("SELECT id FROM app_user WHERE username=:name AND enabled=true")
-                .param("name", username).query(Long.class).optional().orElseThrow(ApiProblem::missing);
+        UserRow user = users.byUsername(username);
+        if (user == null || !Boolean.TRUE.equals(user.getEnabled())) throw ApiProblem.missing();
+        return user.getId();
     }
 
     public boolean hasStoreRole(long actor, long store, String role) {
-        return jdbc.sql("SELECT COUNT(*) FROM user_store_role WHERE user_id=:actor AND store_id=:store AND role_name=:role")
-                .param("actor", actor).param("store", store).param("role", role)
-                .query(Long.class).single() > 0;
+        return users.countRole(actor, store, role) > 0;
     }
 }

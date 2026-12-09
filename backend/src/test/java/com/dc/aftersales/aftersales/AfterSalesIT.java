@@ -38,7 +38,11 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-@SpringBootTest(properties = "app.worker.enabled=false")
+@SpringBootTest(properties = {
+        "app.worker.enabled=false",
+        "spring.sql.init.mode=always",
+        "spring.sql.init.schema-locations=classpath:db/schema/mysql57.sql"
+})
 @AutoConfigureMockMvc
 @ActiveProfiles("e2e")
 class AfterSalesIT {
@@ -98,7 +102,7 @@ class AfterSalesIT {
     }
 
     @Test
-    void currentBaselineUsesInnoDbAndUnsignedMoney() {
+    void schemaUsesAutoIncrementIdsWithoutForeignKeysAndPreservesComments() {
         assertEquals(3L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_TYPE LIKE '%unsigned'
@@ -107,7 +111,28 @@ class AfterSalesIT {
                 """, Long.class));
         assertEquals(11L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.TABLES
-                WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME<>'flyway_schema_history'
+                WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB'
+                """, Long.class));
+        assertEquals(11L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='id'
+                  AND COLUMN_KEY='PRI' AND EXTRA LIKE '%auto_increment%'
+                """, Long.class));
+        assertEquals(11L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_NAME='PRIMARY'
+                """, Long.class));
+        assertEquals(0L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA=DATABASE()
+                """, Long.class));
+        assertEquals(0L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_COMMENT=''
+                """, Long.class));
+        assertEquals(0L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_COMMENT=''
                 """, Long.class));
     }
 

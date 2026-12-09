@@ -5,7 +5,7 @@
 ```text
 ai-after-sales/
 ├── frontend/    # Maven JAR，同源静态页面
-├── backend/     # Spring Boot 应用、Flyway 迁移和测试
+├── backend/     # Spring Boot 应用、建表 SQL 和测试
 ├── scripts/     # 本机 HTTP 演示
 ├── pom.xml      # Maven 聚合
 ├── mvnw / mvnw.cmd / .mvn/
@@ -13,13 +13,13 @@ ai-after-sales/
 └── .github/workflows/ci.yml
 ```
 
-后端按 identity、order、aftersales、common 划分。使用 Spring JDBC 显式处理事务与锁，Java 使用显式类型。M2 再引入 Spring AI 与会话。
+后端按 identity、order、aftersales、common 划分。使用 MyBatis-Plus Mapper，事务仍在服务层，行锁显式保留，Java 使用显式类型。M2 再引入 Spring AI 与会话。
 
 ## 提交顺序
 
 | 编号 | 任务 | 验收 |
 |---|---|---|
-| 01 | 初始化 Maven Wrapper、CI、MySQL Compose、Flyway 和本地示例配置 | JDK 21 可构建；迁移从空库成功；默认无 AI 密钥 |
+| 01 | 初始化 Maven Wrapper、CI、MySQL Compose、带注释的初始化 SQL 和 IDEA 运行配置 | JDK 21 可构建；初始化从空库成功；默认无 AI 密钥 |
 | 02 | 用户、角色、店铺范围、登录与本地种子数据 | 客户能读取本人订单；另一个客户或非本店客服不能看到该订单 |
 | 03 | 售后资格、提交、查询 | 按订单明细锁住业务检查；相同键重放，不同键也不能生成第二张活跃工单 |
 | 04 | 审批、拒绝、审计和 Outbox | 审批原子创建退款与事件；并发审批只有一次成功；拒绝原因可查 |
@@ -37,21 +37,6 @@ ai-after-sales/
 
 按客户、客服两个身份完整跑一遍：登录 → 查单 → 提交 → 审批 → 轮询结果。缺 Docker、测试被跳过或只启动成功，都不等于首版验收通过。具体断言见 [API 契约与测试矩阵](api-and-acceptance.md)。
 
-## 本次验收记录
+## IDEA 开工
 
-- 临时空库 MySQL 8.4.13，JDK 21，Flyway 迁移成功，Maven Reactor 的 frontend 和 backend 均构建成功。
-- `mvnw -B verify`：4 项规则单测、8 项 MySQL 集成测试通过，0 失败、0 跳过。覆盖权限、CSRF、重复提交、并发审批、网关已成功但本地未落库时的恢复。
-- 启动打包后的应用并通过真实 HTTP 运行 `scripts/demo.py`，工单从 SUBMITTED 到 REFUND_PENDING，再到 REFUNDED。
-- 本次使用隔离的真实 MySQL 实例；GitHub Actions 的 Testcontainers 运行结果以仓库 Checks 为准。
-
-## MySQL 5.7 兼容补充
-
-- MySQL 5.7.44 的专用空库可直接执行 Flyway 兼容基线 B1，无需 SUPER 或修改全局配置；已发布的 V1 原样保留。
-- 对真实 MySQL 5.7.44，JDK 21 的 Maven 构建通过：4 项规则单测、9 项集成测试，0 失败、0 跳过。新增双 Worker 竞争同一个 Outbox 任务的测试。
-- 打包应用连接真实 5.7.44，通过 `scripts/demo.py` 走通查单、申请、审批、模拟退款。项目 CI 同时覆盖 5.7.44 与 8.4。
-
-### 默认基线调整
-
-- Compose、本地文档和 Testcontainers 默认使用 MySQL 5.7.44；8.4 只作为兼容回归。
-- 新库使用 5.7 兼容的 B2（InnoDB、utf8mb4、无符号金额、显式时间默认值）；V1/B1 不改写，已有库通过 V2 追加 Outbox 租约索引。
-- 后续 SQL 以 5.7 为下限，避免依赖 8.x 专有语法。
+从根 POM 导入两个模块。按 [README](../README.md) 先在专用空测试库执行带表与字段注释的 SQL，再使用共享 Run 配置启动。应用不会自动建表，已有表的库不可直接重跑全量 SQL。新代码保留 MySQL 5.7.44 下限；8.4 仅作兼容回归。
