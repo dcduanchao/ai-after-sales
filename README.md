@@ -1,6 +1,6 @@
 # ai-after-sales
 
-电商售后客服系统。M0–M1 实现客户查单、售后申请、人工审批和异步模拟退款，不调用真实支付，也不需要模型密钥。
+电商售后客服系统。M0–M1 实现客户查单、售后申请、人工审批和异步模拟退款，不调用真实支付；不启用 AI 时不需要模型密钥。另有只读智能客服，可查本人订单和售后进度。
 
 - `frontend`：原生 HTML/CSS/JS，通过 Maven 模块提供同源静态资源。
 - `backend`：JDK 21、Spring Boot 4.2.0、MyBatis-Plus 3.5.18、MySQL 5.7.44。MySQL JDBC 驱动保留；不使用 Flyway。
@@ -28,12 +28,12 @@ CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 | 变量 | 值 |
 |---|---|
-| `DB_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`；远程数据库改主机、端口或库名 |
+| `DB_URL` | 填写你的 MySQL 5.7 JDBC URL；也可沿用 `application.yml` 的已有数据库地址 |
 | `MYSQL_USER` | 此专用库的账号 |
 | `MYSQL_PASSWORD` | 该账号的密码 |
-| `JWT_SECRET` | 留空时每次启动生成随机密钥，重启后旧令牌失效。部署时配置至少 32 字节的随机密钥（标准 Base64）；多实例使用同一密钥，勿提交到仓库 |
+| `JWT_SECRET` | 按当前配置提供至少 32 字节的随机密钥（标准 Base64）；多实例使用同一密钥，勿提交到仓库 |
 
-共享运行配置不依赖 Spring Profile。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
+登录逻辑不依赖 Spring Profile；模型默认由 `openai` profile 配置。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
 
 ### 4. 演示和测试
 
@@ -58,6 +58,18 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 - JWT 有效期 30 分钟；不创建登录 Session，不用登录 Cookie，也不需要 CSRF 令牌。网页只把令牌保留在页面内存，退出、刷新页面或过期后要重新登录。退出只清除本地令牌，不会撤销已经签发的副本；目前无刷新令牌。
 - 对外部署时使用 HTTPS，并在网关对登录请求限流。可在 IDEA Terminal 用 PowerShell 生成密钥：`$key = New-Object byte[] 32; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($key); [Convert]::ToBase64String($key)`。把生成值填入私有运行配置或部署环境，不要发到日志或聊天。
 
+### 智能售后客服（Spring AI 2.1.0）
+
+继续使用 `application-openai.properties` 和仓库忽略的 `application-local1.properties`。在 IDEA 的私有运行配置里提供 `OPENAI_API_KEY`（也可以填本地 properties），按需覆盖 `OPENAI_BASE_URL`、`OPENAI_MODEL`。服务商地址使用其 API 根路径（例如以 `/v1` 结尾），不要把 `/chat/completions` 拼进去。模型须支持 OpenAI Chat Completions 工具调用。若只运行原有工作台，在 IDEA 环境变量里设 `SPRING_AI_MODEL_CHAT=none`；无需模型密钥。
+
+用 `a1 / 123456` 登录，打开页面上的 **智能售后客服**，可以问：
+
+- `帮我查订单 A-1001`
+- `订单 1001 能退款吗？`
+- `我的售后工单现在是什么状态？`
+
+入口是 `POST /api/v1/assistant/chat`，JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。每次独立问答，不存历史、不要求 Qdrant/Ollama，也不用重新建表。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。工具只能读；提交售后、审批仍走原有页面和 API。
+
 ### 在 IDEA 运行测试
 
 - **规则单测：** 在 IDEA 打开 `RefundRulesTest` 并点击绿色运行箭头。
@@ -70,7 +82,7 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 
 ```text
 controller  HTTP 接口、参数校验：AuthController、OrderController、AfterSaleController
-service     登录、订单、售后和退款事务：AuthService、OrderService、AfterSaleService
+service     登录、订单、售后、退款事务与模型编排；service/tool 是只读客服工具
 dao         MyBatis-Plus Mapper 和查询 SQL：UserMapper、OrderMapper、AfterSaleMapper 等
 entity      数据库表映射：UserRow、CaseRow
 dto         跨层使用的业务数据：OrderView、AfterSaleCaseView、CurrentUser 等

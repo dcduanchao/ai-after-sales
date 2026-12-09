@@ -35,6 +35,16 @@
 
     <div id="identity" class="identity" hidden></div>
 
+    <section id="assistant-panel" class="panel" hidden>
+      <h2>智能售后客服</h2>
+      <p class="muted">可查本人订单、退款资格和进度。每次提问请带上订单号或工单号，不要输入密码、验证码或支付信息。</p>
+      <div id="assistant-messages" class="assistant-messages" aria-live="polite"></div>
+      <form id="assistant-form">
+        <label>问题<textarea name="message" rows="2" maxlength="1000" required placeholder="例如：订单 A-1001 能退款吗？"></textarea></label>
+        <button type="submit">发送</button>
+      </form>
+    </section>
+
     <div id="customer-panel" class="grid" hidden>
       <section class="panel">
         <h2>查订单</h2>
@@ -66,7 +76,7 @@
       <p class="muted">只能处理授权店铺的工单。审批时使用页面展示的最新版本。</p>
       <div id="staff-cases"></div>
     </section>
-    <footer>ai-after-sales · 不连接 AI、向量库或支付服务</footer>
+    <footer>ai-after-sales · AI 仅查询 · 不连接向量库或真实支付</footer>
   </main>
 </body>
 </html>

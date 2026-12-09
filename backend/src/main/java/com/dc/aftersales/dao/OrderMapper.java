@@ -12,6 +12,9 @@ public interface OrderMapper {
     @Select("SELECT order_no FROM sales_order WHERE id=#{id} AND buyer_id=#{buyer}")
     String number(@Param("id") long id, @Param("buyer") long buyer);
 
+    @Select("SELECT id FROM sales_order WHERE order_no=#{number} AND buyer_id=#{buyer} ORDER BY id LIMIT 2")
+    List<Long> idsByNumber(@Param("number") String number, @Param("buyer") long buyer);
+
     @Select("SELECT id,product_name,paid_minor,currency,signed_at FROM sales_order_item WHERE order_id=#{id} ORDER BY id")
     List<OrderItemView> items(@Param("id") long id);
 

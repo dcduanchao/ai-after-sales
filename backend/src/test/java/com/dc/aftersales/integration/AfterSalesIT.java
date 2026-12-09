@@ -11,16 +11,21 @@ import com.dc.aftersales.service.AfterSaleService;
 import com.dc.aftersales.service.MockRefundGateway;
 import com.dc.aftersales.service.RefundTransactionService;
 import com.dc.aftersales.worker.RefundWorker;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,17 +41,21 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import tools.jackson.databind.JsonNode;
 import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
         "app.worker.enabled=false",
+        "app.auth.jwt-secret=",
         "spring.sql.init.mode=always",
         "spring.sql.init.schema-locations=classpath:db/schema/mysql57.sql",
         "spring.datasource.hikari.connection-init-sql=SET @after_sales_seed_demo=1, @after_sales_demo_now='2026-12-09 00:00:00'"
 })
 @AutoConfigureMockMvc
 class AfterSalesIT {
+    private static FakeOpenAi fakeOpenAi;
     private static final String PASSWORD = "123456";
     private static final String ROOT = "/api/v1";
     private static final String BODY = """
@@ -70,7 +79,16 @@ class AfterSalesIT {
     }
 
     @DynamicPropertySource
-    static void config(DynamicPropertyRegistry registry) {
+    static void config(DynamicPropertyRegistry registry) throws IOException {
+        fakeOpenAi = new FakeOpenAi();
+        registry.add("spring.ai.model.chat", () -> "openai");
+        registry.add("spring.ai.model.embedding", () -> "none");
+        registry.add("spring.ai.openai.base-url", fakeOpenAi::url);
+        registry.add("spring.ai.openai.api-key", () -> "offline-not-a-real-key");
+        registry.add("spring.ai.openai.chat.model", () -> "offline-support-model");
+        registry.add("spring.ai.openai.timeout", () -> "5s");
+        registry.add("spring.ai.openai.max-retries", () -> "0");
+        registry.add("spring.ai.openai.chat.api", () -> "chat-completions");
         String jdbcUrl = System.getenv("M1_TEST_JDBC_URL");
         if (jdbcUrl != null && !jdbcUrl.isBlank()) {
             java.net.URI target = java.net.URI.create(jdbcUrl.substring("jdbc:".length()));
@@ -94,8 +112,14 @@ class AfterSalesIT {
         }
     }
 
+    @AfterAll
+    static void stopMockProvider() {
+        if (fakeOpenAi != null) fakeOpenAi.close();
+    }
+
     @BeforeEach
     void cleanTransactions() {
+        fakeOpenAi.requests.clear();
         for (String table : List.of("audit_log", "outbox_event", "mock_refund_ledger", "refund", "idempotency_record", "after_sale_case")) {
             sql.update("DELETE FROM " + table);
         }
@@ -293,6 +317,66 @@ class AfterSalesIT {
         } finally {
             sql.update("UPDATE app_user SET enabled=1 WHERE id=21");
         }
+    }
+
+    @Test
+    void assistantUsesOpenAiToolCallingToCheckOrderAndRefundEligibility() throws Exception {
+        ask(login("a1"), "订单 A-1001 能退款吗？").andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("A-1001 的商品可申请模拟退款，仍需人工审批。"));
+        assertEquals(3, fakeOpenAi.requests.size());
+        JsonNode request = fakeOpenAi.requests.element();
+        assertEquals("offline-support-model", request.path("model").asText());
+        Set<String> tools = new HashSet<>();
+        for (JsonNode entry : request.path("tools")) {
+            JsonNode fn = entry.path("function");
+            tools.add(fn.path("name").asText());
+            assertFalse(fn.path("parameters").path("properties").has("username"));
+            assertFalse(fn.path("parameters").path("properties").has("userId"));
+        }
+        assertEquals(Set.of("find_my_order", "check_refund_eligibility", "find_my_after_sale", "list_my_recent_after_sales"), tools);
+        assertEquals(0, count("after_sale_case"));
+        assertEquals(0, count("refund"));
+    }
+
+    @Test
+    void assistantHasNoAccessToAnotherCustomersOrderItemOrCase() throws Exception {
+        long caseId = start().id();
+        ask(login("a2"), "查看另一位买家的订单、明细和工单 " + caseId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("未找到该记录。"));
+        assertEquals(2, fakeOpenAi.requests.size());
+        assertEquals(1, count("after_sale_case"));
+        assertEquals(0, count("refund"));
+    }
+
+    @Test
+    void assistantShowsCurrentCaseStatusAndRequiresCustomerJwt() throws Exception {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        mvc.perform(post(ROOT + "/assistant/chat").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("message", "退款进度"))))
+                .andExpect(status().isUnauthorized());
+        ask(login("s1"), "退款进度").andExpect(status().isForbidden());
+        ask(login("a1"), "  ").andExpect(status().isBadRequest());
+        assertTrue(fakeOpenAi.requests.isEmpty());
+        ask(login("a1"), "我的退款进度").andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("真实工单状态：REFUND_PENDING"));
+    }
+
+    @Test
+    void assistantCapsToolRoundsAndHidesProviderErrors() throws Exception {
+        String buyer = login("a1");
+        ask(buyer, "测试循环").andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
+        assertEquals(4, fakeOpenAi.requests.size());
+        ask(buyer, "模拟上游故障").andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.message").value("智能客服暂时无法回答，可以先在工作台查询订单或售后"));
+        assertEquals(5, fakeOpenAi.requests.size());
+    }
+
+    private ResultActions ask(String bearer, String message) throws Exception {
+        return mvc.perform(post(ROOT + "/assistant/chat").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, bearer)
+                .content(json.writeValueAsString(Map.of("message", message))));
     }
 
     private String login(String name) throws Exception {

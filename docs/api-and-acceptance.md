@@ -29,7 +29,15 @@
 
 拒绝时 `decision=REJECT`，必须给出 `reason`。错误统一为 `{code,message,traceId}`。未登录 401；角色不允许 403；无权看到的订单、工单或会话 404；过期版本、已存在活跃工单或同键不同请求 409；语法正确但不符合退款规则 422，并给出稳定业务错误码。
 
-## M2 会话契约
+## 智能售后客服（已实现）
+
+**`POST /assistant/chat`**：要求 CUSTOMER Bearer JWT，请求 `{"message":"订单 A-1001 能退款吗？"}`（1–1000 字符），成功时返回 `{"answer":"…"}`。未登录 401，角色不匹配 403，输入无效 400，本实例并发满 429，模型未启用 503，上游失败或工具调用超限 502。
+
+`AssistantController → AssistantService → ChatModel → 本人只读工具 → 业务 Service → DAO`。工具只接受订单号/ID、明细 ID 或工单 ID；当前登录身份由后端绑定，不进入工具参数。找不到和越权统一返回 `NOT_FOUND`。工单工具只回传编号、状态、明细、金额和币种，不回传备注或拒绝意见。单次最多 4 次模型调用、6 次工具调用；模型输出不触发写接口。不存会话历史，不实现 SSE。
+
+测试用本地模拟 OpenAI HTTP 服务返回标准 `tool_calls`，配合真实 MySQL 校验本人数据、跨账号隔离、实际退款资格、待退款进度、调用轮数限制与上游错误响应，不需要真实 API Key。
+
+## M2 会话契约（规划）
 
 客户 `POST /conversations/{id}/messages` 返回 202 和 `messageId`；SSE `GET /conversations/{id}/events` 输出 `message.delta`、`message.completed`、`handoff.changed`、`error`。业务消息用持久化序号补齐，重连不重播历史 token。客服认领后用 `POST /staff/conversations/{id}/messages` 回复，仅限本店认领人。接管时停止展示流片段；模型完成回写前再次检查会话模式和当前运行标识，防止晚到的 AI 回复。
 

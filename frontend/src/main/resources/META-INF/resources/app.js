@@ -58,6 +58,9 @@ function setProfile(next) {
   $('logout').hidden = !next;
   $('identity').hidden = !next;
   $('customer-panel').hidden = !next?.roles.includes('CUSTOMER');
+  $('assistant-panel').hidden = !next?.roles.includes('CUSTOMER');
+  $('assistant-messages').replaceChildren();
+  $('assistant-form').reset();
   $('staff-panel').hidden = !next?.roles.includes('STAFF');
   $('identity').textContent = !next ? '' :
     `已登录：${next.username} · ${next.roles.map((role) => role === 'CUSTOMER' ? '客户' : role === 'STAFF' ? '客服' : role).join(' / ')}`;
@@ -216,6 +219,32 @@ $('login-form').addEventListener('submit', (event) => {
 $('logout').addEventListener('click', () => {
   setProfile(null);
   notice('已退出。');
+});
+$('assistant-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = form.elements.namedItem('message');
+  const message = input.value.trim();
+  if (!message) return;
+  void withButton(event.submitter ?? form.querySelector('button[type=submit]'), async (current) => {
+    const messages = $('assistant-messages');
+    const pair = el('article', null, 'case-card');
+    pair.append(el('p', `你：${message}`));
+    const answer = el('p', '客服正在查询…', 'assistant-answer');
+    pair.append(answer);
+    messages.append(pair);
+    if (messages.children.length > 10) messages.firstElementChild.remove();
+    input.value = '';
+    try {
+      const response = await write('/assistant/chat', { json: { message } });
+      if (current === generation) answer.textContent = `客服：${response.answer}`;
+    } catch (error) {
+      if (current !== generation) return;
+      if (error.status === 401) throw error;
+      answer.textContent = error.status ? error.message : '连接中断，请稍后重试。';
+      if (!input.value) input.value = message;
+    }
+  });
 });
 $('order-form').addEventListener('submit', (event) => {
   event.preventDefault();

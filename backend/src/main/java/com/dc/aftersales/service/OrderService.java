@@ -23,6 +23,24 @@ public class OrderService {
         return new OrderView(id, number, mapper.items(id));
     }
 
+    @Transactional(readOnly = true)
+    public OrderView findByReference(String reference, String username) {
+        long buyerId = actors.id(username);
+        List<Long> matching = mapper.idsByNumber(reference, buyerId);
+        if (matching.size() > 1) throw ApiProblem.conflict("AMBIGUOUS_ORDER_REFERENCE", "订单号重复，请提供订单 ID");
+        Long id = matching.isEmpty() ? null : matching.getFirst();
+        if (id == null) {
+            try {
+                id = Long.valueOf(reference);
+            } catch (NumberFormatException ignored) {
+                throw ApiProblem.missing();
+            }
+        }
+        String number = mapper.number(id, buyerId);
+        if (number == null) throw ApiProblem.missing();
+        return new OrderView(id, number, mapper.items(id));
+    }
+
     public OwnedItem ownedItem(long id, long buyer, boolean lock) {
         OrderMapper.OwnedItemRow row = mapper.ownedItem(id, buyer, lock);
         if (row == null) throw ApiProblem.missing();

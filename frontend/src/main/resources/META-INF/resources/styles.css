@@ -46,3 +46,7 @@ button:disabled { cursor: wait; opacity: .62; }
 .notice.error { background: #fbe7de; border-color: #9c3b20; }
 footer { font-size: .82rem; margin-top: 20px; }
 @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+
+.assistant-messages { max-height: 20rem; overflow: auto; }
+.assistant-messages:empty { display: none; }
+.assistant-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
