@@ -9,8 +9,6 @@ import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -27,10 +25,9 @@ public class JwtTokens {
     private final NimbusJwtDecoder decoder;
     private final Clock clock;
 
-    JwtTokens(@Value("${app.auth.jwt-secret}") String configuredKey, Environment environment, Clock clock) {
+    JwtTokens(@Value("${app.auth.jwt-secret}") String configuredKey, Clock clock) {
         byte[] bytes;
-        if (configuredKey.isBlank() && environment.acceptsProfiles(Profiles.of("dev", "e2e"))
-                && !environment.matchesProfiles("prod")) {
+        if (configuredKey.isBlank()) {
             bytes = new byte[32];
             new SecureRandom().nextBytes(bytes);
         } else {

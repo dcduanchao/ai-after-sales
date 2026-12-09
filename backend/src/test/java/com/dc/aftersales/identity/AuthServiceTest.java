@@ -7,11 +7,10 @@ import com.dc.aftersales.common.ApiProblem;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
-import org.springframework.mock.env.MockEnvironment;
 
 class AuthServiceTest {
     @Test
-    void defaultDemoAccountCannotLogInOrUseAnIssuedTokenInProduction() {
+    void enabledDemoAccountCanLogInAndDisabledAccountCannot() {
         UserMapper users = mock(UserMapper.class);
         UserRow demo = mock(UserRow.class);
         when(demo.getId()).thenReturn(11L);
@@ -22,16 +21,14 @@ class AuthServiceTest {
         when(users.selectById(11L)).thenReturn(demo);
         when(users.roles(11L)).thenReturn(List.of("CUSTOMER"));
 
-        MockEnvironment production = new MockEnvironment();
-        production.setActiveProfiles("prod", "dev");
-        AuthService prod = new AuthService(users, production);
-        assertEquals("INVALID_CREDENTIALS", assertThrows(ApiProblem.class, () -> prod.login("a1", "123456")).code());
-        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ApiProblem.class, () -> prod.authenticated(11L)).status());
+        AuthService auth = new AuthService(users);
+        assertEquals(List.of("CUSTOMER"), auth.login("a1", "123456").roles());
+        assertEquals("a1", auth.authenticated(11L).username());
+        assertEquals("INVALID_CREDENTIALS", assertThrows(ApiProblem.class, () -> auth.login("a1", "wrong")).code());
+        assertEquals("INVALID_CREDENTIALS", assertThrows(ApiProblem.class, () -> auth.login("unknown", "123456")).code());
 
-        MockEnvironment development = new MockEnvironment();
-        development.setActiveProfiles("dev");
-        AuthService dev = new AuthService(users, development);
-        assertEquals(List.of("CUSTOMER"), dev.login("a1", "123456").roles());
-        assertEquals("a1", dev.authenticated(11L).username());
+        when(demo.getEnabled()).thenReturn(false);
+        assertEquals("INVALID_CREDENTIALS", assertThrows(ApiProblem.class, () -> auth.login("a1", "123456")).code());
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ApiProblem.class, () -> auth.authenticated(11L)).status());
     }
 }

@@ -2,7 +2,6 @@
   <configuration default="false" name="AI After Sales (dev)" type="Application" factoryName="Application">
     <option name="MAIN_CLASS_NAME" value="com.dc.aftersales.AfterSalesApplication" />
     <module name="backend" />
-    <option name="PROGRAM_PARAMETERS" value="--spring.profiles.active=dev" />
     <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <method v="2">
       <option name="Make" enabled="true" />

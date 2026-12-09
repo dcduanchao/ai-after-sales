@@ -3,32 +3,30 @@ package com.dc.aftersales.identity;
 import com.dc.aftersales.common.ApiProblem;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
 public class AuthService {
-    private static final String DEMO_HASH = "$2a$10$9RSQxq5JkxeGWvOXIxs46u8qdtn3mceEE0K8tydFjD8AdCx83dCba";
     private final UserMapper users;
     private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
-    private final boolean demoAllowed;
+    // Run a BCrypt check even when the username does not exist.
+    private final String dummyHash = passwords.encode(UUID.randomUUID().toString());
 
     public record CurrentUser(long id, String username, List<String> roles) {
         public static final String ATTRIBUTE = "afterSalesCurrentUser";
     }
 
-    public AuthService(UserMapper users, Environment environment) {
+    public AuthService(UserMapper users) {
         this.users = users;
-        this.demoAllowed = environment.acceptsProfiles(Profiles.of("dev", "e2e")) && !environment.matchesProfiles("prod");
     }
 
     CurrentUser login(String username, String password) {
         if (password.getBytes(StandardCharsets.UTF_8).length > 72) throw invalidCredentials();
         UserRow user = users.byUsername(username);
-        String hash = user == null ? DEMO_HASH : user.getPasswordHash();
+        String hash = user == null ? dummyHash : user.getPasswordHash();
         if (!passwords.matches(password, hash) || !allowed(user)) throw invalidCredentials();
         return current(user);
     }
@@ -40,8 +38,7 @@ public class AuthService {
     }
 
     private boolean allowed(UserRow user) {
-        return user != null && Boolean.TRUE.equals(user.getEnabled())
-                && (demoAllowed || !DEMO_HASH.equals(user.getPasswordHash()));
+        return user != null && Boolean.TRUE.equals(user.getEnabled());
     }
 
     private CurrentUser current(UserRow user) {

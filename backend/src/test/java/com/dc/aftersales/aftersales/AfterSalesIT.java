@@ -26,7 +26,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,7 +40,6 @@ import tools.jackson.databind.ObjectMapper;
         "spring.datasource.hikari.connection-init-sql=SET @after_sales_seed_demo=1, @after_sales_demo_now='2026-12-09 00:00:00'"
 })
 @AutoConfigureMockMvc
-@ActiveProfiles("e2e")
 class AfterSalesIT {
     private static final String PASSWORD = "123456";
     private static final String ROOT = "/api/v1";
