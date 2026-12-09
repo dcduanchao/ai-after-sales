@@ -36,20 +36,16 @@ build/
 .env
 .env.*
 !.env.example
-application-local.yml
-application-local.yaml
-application-local.properties
 application-secret.*
 logs/
 *.log
 .DS_Store
 
-**/application-local.yml
-**/application-local.yaml
-**/application-local.properties
+
 
 output/
 output/**
 
 prompts/
+application-local1.properties
 
