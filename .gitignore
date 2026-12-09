@@ -1,10 +1,55 @@
+HELP.md
 target/
-.env
-.idea/
-*.iml
-.vscode/
-.DS_Store
-*.log
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
 
-.build-maven/
-__pycache__/
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+# Local secrets and logs
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+application-local.properties
+application-secret.*
+logs/
+*.log
+.DS_Store
+
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+
+output/
+output/**
+
+prompts/
+
