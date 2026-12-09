@@ -12,6 +12,7 @@ import com.dc.aftersales.service.MockRefundGateway;
 import com.dc.aftersales.service.RefundTransactionService;
 import com.dc.aftersales.worker.RefundWorker;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -164,8 +165,11 @@ class AfterSalesIT {
     void assistantPageUsesVersionedAssetsAndRevalidatesCachedCopies() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-1")));
-        mvc.perform(get("/app.js").queryParam("v", "assistant-1")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-2")));
+        mvc.perform(get("/app.js").queryParam("v", "assistant-2")).andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-2")));
+        mvc.perform(get("/assistant.js").queryParam("v", "assistant-2")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("assistant-panel")));
     }
@@ -381,6 +385,49 @@ class AfterSalesIT {
         ask(buyer, "模拟上游故障").andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.message").value("智能客服暂时无法回答，可以先在工作台查询订单或售后"));
         assertEquals(5, fakeOpenAi.requests.size());
+    }
+
+    @Test
+    void streamsRealModelDeltasAndContinuesAfterSplitToolArguments() throws Exception {
+        String body = streamAssistant(login("a1"), "流式查询 A-1001");
+        assertTrue(body.contains("event:start"));
+        assertTrue(body.contains("event:reset"), "Discard the pre-tool draft");
+        assertTrue(body.contains("### 查询结果"));
+        assertTrue(body.contains("**A-1001**"));
+        assertTrue(body.contains("event:done"));
+        assertFalse(body.contains("event:error"));
+        assertEquals(2, fakeOpenAi.requests.size());
+        assertTrue(fakeOpenAi.requests.stream().allMatch(request -> request.path("stream").asBoolean()));
+        assertEquals(0, count("after_sale_case"));
+    }
+
+    @Test
+    void streamKeepsCustomerScopeAndSanitizesFailures() throws Exception {
+        String buyer = login("a1");
+        String blocked = streamAssistant(buyer, "查询他人订单");
+        assertTrue(blocked.contains("event:done"));
+        assertFalse(blocked.contains("A-1002"));
+        String error = streamAssistant(buyer, "测试流故障");
+        assertTrue(error.contains("event:error"));
+        assertTrue(error.contains("AI_UNAVAILABLE"));
+        assertFalse(error.contains("fake-provider-private-error"));
+        assertFalse(error.contains("event:done"));
+        mvc.perform(post(ROOT + "/assistant/chat/stream").contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.AUTHORIZATION, login("s1"))
+                        .content(json.writeValueAsString(Map.of("message", "查看工单"))))
+                .andExpect(status().isForbidden());
+    }
+
+    private String streamAssistant(String bearer, String question) throws Exception {
+        MvcResult started = mvc.perform(post(ROOT + "/assistant/chat/stream").contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.AUTHORIZATION, bearer)
+                        .content(json.writeValueAsString(Map.of("message", question))))
+                .andExpect(request().asyncStarted())
+                .andExpect(header().string("X-Accel-Buffering", "no")).andReturn();
+        started.getAsyncResult(10000);
+        return mvc.perform(asyncDispatch(started)).andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)).andReturn()
+                .getResponse().getContentAsString(StandardCharsets.UTF_8);
     }
 
     private ResultActions ask(String bearer, String message) throws Exception {

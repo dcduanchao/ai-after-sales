@@ -62,13 +62,13 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 
 继续使用 `application-openai.properties` 和仓库忽略的 `application-local1.properties`。在 IDEA 的私有运行配置里提供 `OPENAI_API_KEY`（也可以填本地 properties），按需覆盖 `OPENAI_BASE_URL`、`OPENAI_MODEL`。服务商地址使用其 API 根路径（例如以 `/v1` 结尾），不要把 `/chat/completions` 拼进去。模型须支持 OpenAI Chat Completions 工具调用。若只运行原有工作台，在 IDEA 环境变量里设 `SPRING_AI_MODEL_CHAT=none`；无需模型密钥。
 
-用 `a1 / 123456` 登录，打开页面上的 **智能售后客服**，可以问：
+用 `a1 / 123456` 登录，点页面右下角 **咨询客服** 打开聊天窗口。回答逐段出现，支持标题、粗体、列表、表格和代码块。可停止正在生成的回复，也可把当前对话下载成 Markdown。可以问：
 
 - `帮我查订单 A-1001`
 - `订单 1001 能退款吗？`
 - `我的售后工单现在是什么状态？`
 
-入口是 `POST /api/v1/assistant/chat`，JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。每次独立问答，不存历史、不要求 Qdrant/Ollama，也不用重新建表。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。工具只能读；提交售后、审批仍走原有页面和 API。
+网页通过 `POST /api/v1/assistant/chat/stream` 接收 SSE；原有同步入口 `POST /api/v1/assistant/chat` 仍可使用。JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。每次独立问答，聊天内容只留在当前页面，退出登录或刷新后清空；不要求 Qdrant/Ollama，也不用重新建表。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。工具只能读；提交售后、审批仍走原有页面和 API。
 
 ### 在 IDEA 运行测试
 

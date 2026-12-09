@@ -6,8 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
   <title>售后工作台 · ai-after-sales</title>
-  <link rel="stylesheet" href="/styles.css?v=assistant-1">
-  <script src="/app.js?v=assistant-1" type="module"></script>
+  <link rel="stylesheet" href="/styles.css?v=assistant-2">
+  <script defer src="/vendor/markdown-it-15.0.3.min.js"></script>
+  <script src="/app.js?v=assistant-2" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -34,16 +35,6 @@
     </section>
 
     <div id="identity" class="identity" hidden></div>
-
-    <section id="assistant-panel" class="panel" hidden>
-      <h2>智能售后客服</h2>
-      <p class="muted">可查本人订单、退款资格和进度。每次提问请带上订单号或工单号，不要输入密码、验证码或支付信息。</p>
-      <div id="assistant-messages" class="assistant-messages" aria-live="polite"></div>
-      <form id="assistant-form">
-        <label>问题<textarea name="message" rows="2" maxlength="1000" required placeholder="例如：订单 A-1001 能退款吗？"></textarea></label>
-        <button type="submit">发送</button>
-      </form>
-    </section>
 
     <div id="customer-panel" class="grid" hidden>
       <section class="panel">
@@ -78,5 +69,37 @@
     </section>
     <footer>ai-after-sales · AI 仅查询 · 不连接向量库或真实支付</footer>
   </main>
+  <button id="assistant-toggle" class="assistant-toggle" type="button" aria-controls="assistant-panel" aria-expanded="false" hidden>
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11.5a7.8 7.8 0 0 1-8 7.5 9 9 0 0 1-2.6-.4L5 20l1-3.4a7.1 7.1 0 0 1-2-5.1A7.8 7.8 0 0 1 12 4a7.8 7.8 0 0 1 8 7.5Z"/><path d="M8 11.5h8"/></svg>
+    咨询客服
+  </button>
+  <section id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title" hidden>
+    <header class="assistant-header">
+      <div><h2 id="assistant-title">智能售后客服</h2><p>查询订单、退款资格和售后进度</p></div>
+      <div class="assistant-actions">
+        <button id="assistant-export" class="assistant-secondary" type="button" disabled>下载 Markdown</button>
+        <button id="assistant-close" class="assistant-secondary assistant-close" type="button" aria-label="关闭客服窗口">×</button>
+      </div>
+    </header>
+    <div id="assistant-messages" class="assistant-messages" role="region" aria-label="聊天记录" tabindex="0">
+      <div class="assistant-welcome">
+        <p>你好，我能查你的订单和售后工单。每次提问最好带上具体编号。</p>
+        <div class="assistant-samples">
+          <button class="assistant-secondary" type="button" data-example="订单 A-1001 能退款吗？">查退款资格</button>
+          <button class="assistant-secondary" type="button" data-example="我的售后工单现在是什么状态？">查售后进度</button>
+        </div>
+      </div>
+      <div id="assistant-turns"></div>
+    </div>
+    <form id="assistant-form" class="assistant-form">
+      <label class="assistant-compose-label" for="assistant-input">你的问题</label>
+      <textarea id="assistant-input" name="message" rows="2" maxlength="1000" required placeholder="例如：订单 A-1001 能退款吗？"></textarea>
+      <div class="assistant-form-actions">
+        <span id="assistant-status" role="status">请勿发送密码、验证码或支付信息。</span>
+        <button id="assistant-stop" class="assistant-secondary" type="button" hidden>停止</button>
+        <button id="assistant-send" type="submit">发送</button>
+      </div>
+    </form>
+  </section>
 </body>
 </html>

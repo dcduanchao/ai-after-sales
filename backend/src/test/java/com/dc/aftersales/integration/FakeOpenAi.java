@@ -43,6 +43,10 @@ final class FakeOpenAi implements AutoCloseable {
                 if ("user".equals(role)) question = message.path("content").asText();
                 if ("tool".equals(role)) results.add(json.readTree(message.path("content").asText()));
             }
+            if (request.path("stream").asBoolean()) {
+                stream(exchange, question, results);
+                return;
+            }
             if (question.contains("模拟上游故障")) {
                 send(exchange, 400, Map.of("error", Map.of("message", "fake-private-error", "type", "invalid_request_error")));
                 return;
@@ -77,6 +81,51 @@ final class FakeOpenAi implements AutoCloseable {
                 answer(exchange, "签收未满七天可咨询退款，实际资格以系统校验为准。");
             }
         }
+    }
+
+    private void stream(HttpExchange exchange, String question, List<JsonNode> results) throws IOException {
+        if (question.contains("流故障")) {
+            send(exchange, 400, Map.of("error", Map.of("message", "fake-provider-private-error", "type", "invalid_request_error")));
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+        exchange.sendResponseHeaders(200, 0);
+        if (results.isEmpty()) {
+            chunk(exchange, Map.of("role", "assistant", "content", "正在核实。"), null);
+            String reference = question.contains("他人") ? "A-1002" : "A-1001";
+            String args = json.writeValueAsString(Map.of("orderReference", reference));
+            int cut = args.length() / 2;
+            chunk(exchange, Map.of("tool_calls", List.of(Map.of("index", 0, "id", "stream-order", "type", "function",
+                    "function", Map.of("name", "find_my_order", "arguments", args.substring(0, cut))))), null);
+            chunk(exchange, Map.of("tool_calls", List.of(Map.of("index", 0,
+                    "function", Map.of("arguments", args.substring(cut))))), null);
+            chunk(exchange, Map.of(), "tool_calls");
+        } else {
+            JsonNode result = results.getLast();
+            String text = "OK".equals(result.path("status").asText())
+                    ? "### 查询结果\n\n| 订单号 | 状态 |\n| --- | --- |\n| **"
+                        + result.path("data").path("orderNo").asText() + "** | 已找到 |"
+                    : "**未找到该记录。**";
+            int cut = text.length() / 2;
+            chunk(exchange, Map.of("role", "assistant", "content", text.substring(0, cut)), null);
+            chunk(exchange, Map.of("content", text.substring(cut)), null);
+            chunk(exchange, Map.of(), "stop");
+        }
+        event(exchange, "[DONE]");
+    }
+
+    private void chunk(HttpExchange exchange, Map<String, Object> delta, String finish) throws IOException {
+        Map<String, Object> choice = new java.util.LinkedHashMap<>();
+        choice.put("index", 0);
+        choice.put("delta", delta);
+        choice.put("finish_reason", finish);
+        event(exchange, json.writeValueAsString(Map.of("id", "fake-stream", "object", "chat.completion.chunk",
+                "created", 1800000000, "model", "offline-support-model", "choices", List.of(choice))));
+    }
+
+    private void event(HttpExchange exchange, String data) throws IOException {
+        exchange.getResponseBody().write(("data: " + data + "\n\n").getBytes(StandardCharsets.UTF_8));
+        exchange.getResponseBody().flush();
     }
 
     private Map<String, Object> tool(String id, String name, Map<String, Object> args) {

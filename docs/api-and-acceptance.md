@@ -33,7 +33,10 @@
 
 **`POST /assistant/chat`**：要求 CUSTOMER Bearer JWT，请求 `{"message":"订单 A-1001 能退款吗？"}`（1–1000 字符），成功时返回 `{"answer":"…"}`。未登录 401，角色不匹配 403，输入无效 400，本实例并发满 429，模型未启用 503，上游失败或工具调用超限 502。
 
-`AssistantController → AssistantService → ChatModel → 本人只读工具 → 业务 Service → DAO`。工具只接受订单号/ID、明细 ID 或工单 ID；当前登录身份由后端绑定，不进入工具参数。找不到和越权统一返回 `NOT_FOUND`。工单工具只回传编号、状态、明细、金额和币种，不回传备注或拒绝意见。单次最多 4 次模型调用、6 次工具调用；模型输出不触发写接口。不存会话历史，不实现 SSE。
+`AssistantController → AssistantService → ChatModel → 本人只读工具 → 业务 Service → DAO`。工具只接受订单号/ID、明细 ID 或工单 ID；当前登录身份由后端绑定，不进入工具参数。找不到和越权统一返回 `NOT_FOUND`。工单工具只回传编号、状态、明细、金额和币种，不回传备注或拒绝意见。单次最多 4 次模型调用、6 次工具调用；模型输出不触发写接口。不持久化会话历史。
+
+
+**`POST /assistant/chat/stream`**：相同的 JWT 和请求体。客户端发起 POST 读取 `text/event-stream`，不是用 GET 的 `EventSource`。收到 `start` 时显示正在查询；`delta` 的 `text` 是真实模型增量；`reset` 表示工具调用前的草稿需要丢弃；`done` 表示完成；`error` 提供 `code` 和不含服务商细节的提示。浏览器可中止请求。认证和输入校验失败在流开始前返回普通 JSON HTTP 错误。聊天窗口用本地 Markdown-it 15.0.3（MIT）处理 Markdown，禁用原始 HTML 与图片，不需要 CDN。
 
 测试用本地模拟 OpenAI HTTP 服务返回标准 `tool_calls`，配合真实 MySQL 校验本人数据、跨账号隔离、实际退款资格、待退款进度、调用轮数限制与上游错误响应，不需要真实 API Key。
 
