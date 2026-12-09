@@ -1,10 +1,14 @@
 spring:
   application:
     name: ai-after-sales
+  config:
+    import: optional:file:./application-local.properties,optional:file:../application-local.properties
+  profiles:
+    active: openai
   datasource:
-    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
-    username: ${MYSQL_USER:after_sales}
-    password: ${MYSQL_PASSWORD}
+    url: ${DB_URL:jdbc:mysql://192.168.30.7:3306/after_sales?useUnicode=true&characterEncoding=utf8&useSSL=false}
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:8ql6,qqq}
   sql:
     init:
       mode: never
@@ -21,7 +25,7 @@ management:
         include: health
 app:
   auth:
-    jwt-secret: ${JWT_SECRET:}
+    jwt-secret: ${JWT_SECRET}
   worker:
     enabled: true
     delay-ms: 500
