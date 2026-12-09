@@ -1,0 +1,47 @@
+# API 契约与测试矩阵
+
+以下均为待实现契约，统一前缀 `/api/v1`。金额是最小货币单位。客户端不得提交买家 ID、退款金额或审批人身份。身份由服务端从登录会话取得；同源 Cookie 配合 CSRF 防护，认证 Cookie 不由前端脚本读取。
+
+## 一笔模拟退款
+
+| 顺序 | 操作 | 预期 |
+|---|---|---|
+| 1 | 客户登录后 `GET /orders/{id}` | 200，拿到自己的明细 ID |
+| 2 | `POST /after-sales`，带 `Idempotency-Key: demo-refund-001` | 201，状态 SUBMITTED；同键同请求返回原结果 |
+| 3 | 本店客服 `POST /staff/after-sales/{caseId}/decision` | 200，状态 REFUND_PENDING；审批不表示退款已经完成 |
+| 4 | 客户 `GET /after-sales/{caseId}` | 最终 REFUNDED，存在退款业务号和金额 |
+
+提交请求示例：
+
+```json
+{"orderItemId":10011,"reasonCode":"NOT_NEEDED","remark":"商品未使用，申请退款"}
+```
+
+审批请求示例：
+
+```json
+{"decision":"APPROVE","expectedVersion":0}
+```
+
+拒绝时 `decision=REJECT`，必须给出 `reason`。错误统一为 `{code,message,traceId}`。未登录 401；角色不允许 403；无权看到的订单、工单或会话 404；过期版本、已存在活跃工单或同键不同请求 409；语法正确但不符合退款规则 422，并给出稳定业务错误码。
+
+## M2 会话契约
+
+客户 `POST /conversations/{id}/messages` 返回 202 和 `messageId`；SSE `GET /conversations/{id}/events` 输出 `message.delta`、`message.completed`、`handoff.changed`、`error`。业务消息用持久化序号补齐，重连不重播历史 token。客服认领后用 `POST /staff/conversations/{id}/messages` 回复，仅限本店认领人。接管时停止展示流片段；模型完成回写前再次检查会话模式和当前运行标识，防止晚到的 AI 回复。
+
+## 验收矩阵
+
+| 用例 | 预期 | 测试层 |
+|---|---|---|
+| 签收 7 天精确边界、未签收、金额或币种不符 | 按规则处理，金额不采信请求 | JUnit + 固定 Clock |
+| 客户试读他人订单或工单、异店客服审批、匿名写入 | 分别按接口契约拒绝且不泄漏信息 | MockMvc + MySQL |
+| 两线程同键同请求 / 同键不同请求 | 一次落库 / 409；原结果可重读 | Testcontainers |
+| 两线程不同键提交同明细 / 已退款后换键重提 | 只一张活跃工单 / 不得再退 | Testcontainers |
+| 并发审批 / 审批与拒绝竞争 | 一个状态变更、一条审计、一笔退款 | Testcontainers |
+| 模拟网关成功后本地崩溃 / 超时结果不明 | 重启后补齐；先对账，不产生第二笔退款 | Testcontainers + 可注入故障 |
+| SSE 断线、模型超时、人工接管后 AI 晚到 | 补齐持久化消息；人工链路可用 | MockMvc + 可控模型 |
+| 同名跨店政策、旧版政策、无检索证据 | 不越界、引用有效、缺证时转人工 | 隔离 Qdrant + 合成数据 |
+| 物流 MCP 超时 | 报物流暂不可查，仍可查看工单与人工处理 | 独立协议测试 + 替身 |
+| AI 已完成、人工接管 COLLAB、未知是否完成 | 区分三类，不把没观察到接管当完成 | 固定评测集 |
+
+部署验收：基础版与 AI 联调版分开验证；默认只对外开放应用入口，数据库与向量库在内部网络；配置和密钥通过环境变量；启用健康检查和不含隐私的日志。发布前记录构建命令、SHA、测试数、跳过项及使用的 profile。
