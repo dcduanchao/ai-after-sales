@@ -1,32 +1,21 @@
 package com.dc.aftersales.identity;
 
-import java.time.Instant;
-import org.apache.ibatis.annotations.*;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface DemoSeedMapper {
-    @Insert("INSERT INTO store(id,name) VALUES (1,'店铺 A'),(2,'店铺 B') ON DUPLICATE KEY UPDATE id=id")
-    void stores();
+    String PENDING_DEMO_ACCOUNTS = """
+            WHERE enabled=FALSE AND password_hash='!DEMO_PASSWORD_PENDING!'
+              AND ((id=11 AND username='a1') OR (id=12 AND username='a2')
+                OR (id=21 AND username='s1') OR (id=22 AND username='s2'))
+            """;
 
-    @Insert("INSERT INTO app_user(id,username,password_hash) VALUES (#{id},#{name},#{hash}) ON DUPLICATE KEY UPDATE id=id")
-    void user(@Param("id") long id, @Param("name") String name, @Param("hash") String hash);
+    @Select("SELECT COUNT(*) FROM app_user " + PENDING_DEMO_ACCOUNTS)
+    int pendingAccountCount();
 
-    @Insert("""
-            INSERT INTO user_store_role(user_id,store_id,role_name) VALUES (#{id},#{store},#{role})
-            ON DUPLICATE KEY UPDATE user_id=user_id
-            """)
-    void role(@Param("id") long id, @Param("store") long store, @Param("role") String role);
-
-    @Insert("""
-            INSERT INTO sales_order(id,store_id,buyer_id,order_no,created_at) VALUES (#{id},1,#{buyer},#{number},#{time})
-            ON DUPLICATE KEY UPDATE id=id
-            """)
-    void order(@Param("id") long id, @Param("buyer") long buyer, @Param("number") String number, @Param("time") Instant time);
-
-    @Insert("""
-            INSERT INTO sales_order_item(id,order_id,product_name,paid_minor,currency,signed_at)
-            VALUES (#{id},#{order},#{product},#{amount},'CNY',#{signed}) ON DUPLICATE KEY UPDATE id=id
-            """)
-    void item(@Param("id") long id, @Param("order") long order, @Param("product") String product,
-              @Param("amount") long amount, @Param("signed") Instant signed);
+    @Update("UPDATE app_user SET password_hash=#{hash},enabled=TRUE " + PENDING_DEMO_ACCOUNTS)
+    int activateDemoAccounts(@Param("hash") String hash);
 }

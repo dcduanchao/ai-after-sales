@@ -4,7 +4,7 @@
 
 - `frontend`：原生 HTML/CSS/JS，通过 Maven 模块提供同源静态资源。
 - `backend`：JDK 21、Spring Boot 4.2.0、MyBatis-Plus 3.5.18、MySQL 5.7.44。MySQL JDBC 驱动保留；不使用 Flyway。
-- [MySQL 5.7 建表 SQL](backend/src/main/resources/db/schema/mysql57.sql)：唯一建表 SQL，11 张表统一使用自增 `id`；关联字段不建外键约束。表和字段均有中文注释，业务唯一索引继续用于防重。应用默认不自动建表或升级表结构。
+- [MySQL 5.7 建表 SQL](backend/src/main/resources/db/schema/mysql57.sql)：唯一建表 SQL，11 张表统一使用自增 `id`；关联字段不建外键约束。表和字段均有中文注释，业务唯一索引继续用于防重。应用默认不自动建表或升级表结构。脚本默认只建表；演示数据需在 SQL 会话中明确启用。
 
 ## 用 IntelliJ IDEA 开发和运行
 
@@ -20,7 +20,7 @@
 CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-选中 `after_sales`，用 SQL Console 运行 [mysql57.sql](backend/src/main/resources/db/schema/mysql57.sql) 全部内容，确认执行目标是这个专用空库。运行后刷新表，在列详情中可以看到中文注释。建完表后，应用平时只需要该库的读写权限。**已有表的库不要重跑建表脚本，尤其不要为了加注释删除数据。** 旧版若已经留下迁移历史表，新应用不会读取、修改或删除它；本次没有对你的库执行任何 SQL。IDEA 没有 Database 窗口时，可在 IDEA 的 Terminal 使用 MySQL 客户端执行同一文件。
+选中 `after_sales`。如果要跑本地演示，在 IDEA 的**同一个 SQL Console 会话**先执行 `SET @after_sales_seed_demo = 1;`，再运行 [mysql57.sql](backend/src/main/resources/db/schema/mysql57.sql) 全部内容。也可以把设置语句和脚本一起粘到同一个 SQL Console 执行。不开启时只建表。运行后刷新表，在列详情中可以看到中文注释。建完表后，应用平时只需要该库的读写权限。**已有表的库不要重跑建表脚本，尤其不要为了加注释删除数据。** 旧版若已经留下迁移历史表，新应用不会读取、修改或删除它；本次没有对你的库执行任何 SQL。IDEA 没有 Database 窗口时，可在 IDEA 的 Terminal 使用 MySQL 客户端执行同一文件。
 
 ### 3. 运行后端和前端
 
@@ -31,13 +31,13 @@ CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 | `DB_URL` | 默认 `jdbc:mysql://127.0.0.1:3306/after_sales?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true`；远程数据库改主机、端口或库名 |
 | `MYSQL_USER` | 此专用库的账号 |
 | `MYSQL_PASSWORD` | 该账号的密码 |
-| `DEMO_PASSWORD` | 仅供本地演示账号首次初始化，至少 8 字符、最多 72 UTF-8 字节 |
+| `DEMO_PASSWORD` | 仅供已导入但未启用的本地演示账号设置口令，至少 8 字符、最多 72 UTF-8 字节 |
 
 共享配置只含主类、模块和 `dev` profile。不要把填过密码的共享配置提交；建议先复制为私有配置（关闭 **Store as project file**）再填写。默认只监听本机。点击 **Run** 后访问 `http://127.0.0.1:8080/`；前端随后端一起启动，不需要 npm 或另启前端服务器。
 
 ### 4. 演示和测试
 
-用本地演示密码登录 `a1`，从订单 **1001** 提交售后；再用店铺 A 客服 `s1` 审批。刷新工单，状态从待退款变成已退款。`a2` 只能查自己的 **1002**；`s2` 不能审批店铺 A。`1003` 用于演示超期。首次种子写入受 `dev` profile 控制，不覆盖已有账号、口令和订单。
+用本地演示密码登录 `a1`，从订单 **1001** 提交售后；再用店铺 A 客服 `s1` 审批。刷新工单，状态从待退款变成已退款。`a2` 只能查自己的 **1002**；`s2` 不能审批店铺 A。`1003` 用于演示超期。SQL 初始化 2 家店铺、4 个禁用账号及其角色、3 张订单及明细，不预置工单或退款。首次启动 `dev` 用本机的 `DEMO_PASSWORD` 启用待设置口令的账号，不覆盖已有账号或口令，也不会补建订单。若之前只建过表，需要演示时请用新的专用空库执行上述带种子的初始化，别在已有业务库重跑全量脚本。
 
 - **规则单测：** 在 IDEA 打开 `RefundRulesTest` 并点击绿色运行箭头。
 - **真实 MySQL 集成测试：** 用 IDEA 新建专用空库 `after_sales_it`，不能使用日常演示库或业务库。在 `AfterSalesIT` 的临时运行配置设置 `M1_TEST_JDBC_URL`、`M1_TEST_DB_USER`、`M1_TEST_DB_PASSWORD` 后运行；测试自行在该空库建表并清理测试记录。每次需新空测试库，或在确认无用且确认是自己的测试库后重置。未设置外部连接时，集成测试默认尝试 Testcontainers，需 Docker。

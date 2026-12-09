@@ -1,6 +1,9 @@
 -- MySQL 5.7.44 / InnoDB。请先选中新的专用空库，再手动执行本文件。
 -- 这是唯一的新库建表脚本，不是升级脚本；不要对已有表覆盖执行。
 -- 表统一自增 ID；关联字段不建外键约束，应用校验关系，业务唯一索引仍用于防重。
+-- 默认只建表。开发库若要导入演示数据，在同一 IDEA SQL 控制台先执行：
+-- SET @after_sales_seed_demo = 1;
+SET @after_sales_seed_demo = COALESCE(@after_sales_seed_demo, 0);
 
 CREATE TABLE store (
  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '店铺主键',
@@ -104,3 +107,58 @@ CREATE TABLE mock_refund_ledger (
  gateway_reference VARCHAR(100) NOT NULL UNIQUE COMMENT '模拟网关唯一流水号',
  created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '网关确认时间（UTC）'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='模拟退款网关台账';
+
+-- 可选演示数据：仅供专用空的开发库。要导入，见文件顶部的会话变量说明。
+-- 设置后仍不会创建默认密码：账号先禁用，由 dev/e2e 用本地口令启用。
+SET @after_sales_demo_base = COALESCE(@after_sales_demo_now, CURRENT_TIMESTAMP(6));
+
+START TRANSACTION;
+
+INSERT INTO store (id, name)
+SELECT d.id, d.name
+FROM (SELECT 1 AS id, '店铺 A' AS name UNION ALL SELECT 2, '店铺 B') d
+WHERE @after_sales_seed_demo = 1;
+
+INSERT INTO app_user (id, username, password_hash, enabled)
+SELECT d.id, d.username, '!DEMO_PASSWORD_PENDING!', FALSE
+FROM (
+ SELECT 11 AS id, 'a1' AS username
+ UNION ALL SELECT 12, 'a2'
+ UNION ALL SELECT 21, 's1'
+ UNION ALL SELECT 22, 's2'
+) d
+WHERE @after_sales_seed_demo = 1;
+
+INSERT INTO user_store_role (user_id, store_id, role_name)
+SELECT d.user_id, d.store_id, d.role_name
+FROM (
+ SELECT 11 AS user_id, 1 AS store_id, 'CUSTOMER' AS role_name
+ UNION ALL SELECT 12, 1, 'CUSTOMER'
+ UNION ALL SELECT 21, 1, 'STAFF'
+ UNION ALL SELECT 22, 2, 'STAFF'
+) d
+WHERE @after_sales_seed_demo = 1;
+
+INSERT INTO sales_order (id, store_id, buyer_id, order_no, created_at)
+SELECT d.id, 1, d.buyer_id, d.order_no, DATE_SUB(@after_sales_demo_base, INTERVAL 10 DAY)
+FROM (
+ SELECT 1001 AS id, 11 AS buyer_id, 'A-1001' AS order_no
+ UNION ALL SELECT 1002, 12, 'A-1002'
+ UNION ALL SELECT 1003, 11, 'A-1003'
+) d
+WHERE @after_sales_seed_demo = 1;
+
+INSERT INTO sales_order_item (id, order_id, product_name, paid_minor, currency, signed_at)
+SELECT d.id, d.order_id, d.product_name, d.paid_minor, 'CNY',
+       DATE_SUB(@after_sales_demo_base, INTERVAL d.signed_days DAY)
+FROM (
+ SELECT 10011 AS id, 1001 AS order_id, '空调' AS product_name, 299900 AS paid_minor, 3 AS signed_days
+ UNION ALL SELECT 10021, 1002, '电风扇', 15900, 3
+ UNION ALL SELECT 10031, 1003, '空气净化器', 99900, 8
+) d
+WHERE @after_sales_seed_demo = 1;
+
+COMMIT;
+
+-- 恢复会话变量，避免再运行脚本时误导入演示数据。
+SET @after_sales_seed_demo = NULL, @after_sales_demo_now = NULL, @after_sales_demo_base = NULL;

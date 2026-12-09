@@ -41,7 +41,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest(properties = {
         "app.worker.enabled=false",
         "spring.sql.init.mode=always",
-        "spring.sql.init.schema-locations=classpath:db/schema/mysql57.sql"
+        "spring.sql.init.schema-locations=classpath:db/schema/mysql57.sql",
+        "spring.datasource.hikari.connection-init-sql=SET @after_sales_seed_demo=1, @after_sales_demo_now='2026-12-09 00:00:00'"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("e2e")
