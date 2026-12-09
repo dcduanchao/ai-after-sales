@@ -79,7 +79,7 @@ class AfterSalesIT {
             registry.add("spring.datasource.username", () -> user);
             registry.add("spring.datasource.password", () -> password);
         } else {
-            MySQLContainer db = new MySQLContainer(System.getenv().getOrDefault("M1_TEST_MYSQL_IMAGE", "mysql:8.4"));
+            MySQLContainer db = new MySQLContainer(System.getenv().getOrDefault("M1_TEST_MYSQL_IMAGE", "mysql:5.7.44"));
             db.withDatabaseName("after_sales_it");
             db.withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci");
             db.start();
@@ -95,6 +95,20 @@ class AfterSalesIT {
         for (String table : List.of("audit_log", "outbox_event", "mock_refund_ledger", "refund", "idempotency_record", "after_sale_case")) {
             sql.update("DELETE FROM " + table);
         }
+    }
+
+    @Test
+    void currentBaselineUsesInnoDbAndUnsignedMoney() {
+        assertEquals(3L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_TYPE LIKE '%unsigned'
+                AND ((TABLE_NAME='sales_order_item' AND COLUMN_NAME='paid_minor')
+                     OR (TABLE_NAME IN ('after_sale_case','mock_refund_ledger') AND COLUMN_NAME='amount_minor'))
+                """, Long.class));
+        assertEquals(11L, sql.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME<>'flyway_schema_history'
+                """, Long.class));
     }
 
     @Test
