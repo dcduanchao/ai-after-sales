@@ -10,7 +10,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @EnableScheduling
 @SpringBootApplication
-@MapperScan("com.dc.dao")
+@MapperScan("com.dc.mapper")
 public class AfterSalesApplication {
     public static void main(String[] args) {
         SpringApplication.run(AfterSalesApplication.class, args);
