@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RefundTransactions {
     static final int MAX_ATTEMPTS = 5;
+    private record Candidate(long eventId, long caseId, int attempt) { }
     record Job(long eventId, long caseId, String refundNo, long amount, String currency, int attempt, String lease) { }
 
     private final JdbcClient jdbc;
@@ -29,23 +30,29 @@ public class RefundTransactions {
     public Optional<Job> claim() {
         Instant now = clock.instant();
         String lease = UUID.randomUUID().toString();
-        Optional<Job> job = jdbc.sql("""
-                SELECT e.id,e.aggregate_id,e.attempts,r.refund_no,c.amount_minor,c.currency
-                FROM outbox_event e JOIN refund r ON r.case_id=e.aggregate_id
-                JOIN after_sale_case c ON c.id=e.aggregate_id
-                WHERE e.event_type='RefundRequested' AND c.status='REFUND_PENDING'
+        // Plain InnoDB FOR UPDATE supports MySQL 5.7. Lock only the outbox row.
+        // Competing workers can wait briefly; the gateway runs after this transaction commits.
+        Optional<Candidate> candidate = jdbc.sql("""
+                SELECT e.id,e.aggregate_id,e.attempts FROM outbox_event e
+                WHERE e.event_type='RefundRequested'
                   AND ((e.status='READY' AND e.next_attempt_at<=:now)
                     OR (e.status='CLAIMED' AND e.lease_until<=:now))
-                ORDER BY e.id LIMIT 1 FOR UPDATE SKIP LOCKED
+                ORDER BY e.id LIMIT 1 FOR UPDATE
                 """).param("now", Timestamp.from(now))
-                .query((rs, row) -> new Job(rs.getLong(1), rs.getLong(2), rs.getString(4),
-                        rs.getLong(5), rs.getString(6), rs.getInt(3) + 1, lease)).optional();
-        job.ifPresent(j -> jdbc.sql("""
+                .query((rs, row) -> new Candidate(rs.getLong(1), rs.getLong(2), rs.getInt(3) + 1)).optional();
+        if (candidate.isEmpty()) return Optional.empty();
+        Candidate next = candidate.get();
+        jdbc.sql("""
                 UPDATE outbox_event SET status='CLAIMED',lease_token=:token,lease_until=:until,attempts=:attempt
                 WHERE id=:id
                 """).param("token", lease).param("until", Timestamp.from(now.plusSeconds(30)))
-                .param("attempt", j.attempt()).param("id", j.eventId()).update());
-        return job;
+                .param("attempt", next.attempt()).param("id", next.eventId()).update();
+        return Optional.of(jdbc.sql("""
+                SELECT r.refund_no,c.amount_minor,c.currency
+                FROM refund r JOIN after_sale_case c ON c.id=r.case_id WHERE c.id=:id
+                """).param("id", next.caseId())
+                .query((rs, row) -> new Job(next.eventId(), next.caseId(), rs.getString(1),
+                        rs.getLong(2), rs.getString(3), next.attempt(), lease)).single());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

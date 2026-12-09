@@ -43,3 +43,15 @@ ai-after-sales/
 - `mvnw -B verify`：4 项规则单测、8 项 MySQL 集成测试通过，0 失败、0 跳过。覆盖权限、CSRF、重复提交、并发审批、网关已成功但本地未落库时的恢复。
 - 启动打包后的应用并通过真实 HTTP 运行 `scripts/demo.py`，工单从 SUBMITTED 到 REFUND_PENDING，再到 REFUNDED。
 - 本次使用隔离的真实 MySQL 实例；GitHub Actions 的 Testcontainers 运行结果以仓库 Checks 为准。
+
+## MySQL 5.7 兼容补充
+
+- MySQL 5.7.44 的专用空库可直接执行 Flyway 兼容基线 B1，无需 SUPER 或修改全局配置；已发布的 V1 原样保留。
+- 对真实 MySQL 5.7.44，JDK 21 的 Maven 构建通过：4 项规则单测、9 项集成测试，0 失败、0 跳过。新增双 Worker 竞争同一个 Outbox 任务的测试。
+- 打包应用连接真实 5.7.44，通过 `scripts/demo.py` 走通查单、申请、审批、模拟退款。项目 CI 同时覆盖 5.7.44 与 8.4。
+
+### 默认基线调整
+
+- Compose、本地文档和 Testcontainers 默认使用 MySQL 5.7.44；8.4 只作为兼容回归。
+- 新库使用 5.7 兼容的 B2（InnoDB、utf8mb4、无符号金额、显式时间默认值）；V1/B1 不改写，已有库通过 V2 追加 Outbox 租约索引。
+- 后续 SQL 以 5.7 为下限，避免依赖 8.x 专有语法。
