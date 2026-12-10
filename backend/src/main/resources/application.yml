@@ -29,6 +29,17 @@ management:
       exposure:
         include: health
 app:
+  policy:
+    rag:
+      enabled: ${POLICY_RAG_ENABLED:false}
+      ollama-url: ${OLLAMA_BASE_URL:http://127.0.0.1:11434}
+      embedding-model: ${OLLAMA_EMBEDDING_MODEL:qwen3-embedding:0.6b}
+      embedding-revision: ${POLICY_EMBEDDING_REVISION:1}
+      qdrant-url: ${POLICY_QDRANT_URL:http://127.0.0.1:6333}
+      qdrant-api-key: ${POLICY_QDRANT_API_KEY:}
+      collection: ${POLICY_QDRANT_COLLECTION:after_sales_policy_rag_v1}
+      min-score: ${POLICY_RAG_MIN_SCORE:0.55}
+      timeout: ${POLICY_RAG_HTTP_TIMEOUT:12s}
   auth:
     jwt-secret: ${JWT_SECRET}
   shipping:

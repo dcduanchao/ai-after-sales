@@ -14,7 +14,7 @@
 
 ## 2. 架构与代码目录
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用，按 `controller / service / dao / entity` 分包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。M3 基线先用可离线复现的店铺政策检索；Ollama Embedding 与 Qdrant 是后续语义检索增强，不是启动依赖。不先引入 Redis、MQ 或工作流引擎。
+JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用，按 `controller / service / dao / entity` 分包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。M3 可用 MySQL 摘录离线演示，开启完整 RAG 时接入 Ollama Embedding、Qdrant 与 Spring AI ChatModel；三者不是基础功能的启动依赖。不先引入 Redis、MQ 或工作流引擎。
 
 ```mermaid
 flowchart LR
@@ -24,6 +24,7 @@ flowchart LR
     Agent --> Business
     Agent --> Knowledge["知识库检索"]
     Knowledge --> DB
+    Knowledge --> Vectors["Ollama Embedding / Qdrant（RAG 模式）"]
     Agent --> Shipping["独立物流 MCP（可选）"]
     Business --> DB["MySQL"]
     DB --> Worker["Outbox Worker"]
@@ -92,7 +93,7 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 
 1. **会话与可观测性：** 用 ChatClient + Session Advisor；自定义 Advisor 记录任务 trace、模型耗时和工具调用结果类别，不记录原始敏感参数。业务 Chat Stream 由 SSE 推送；输入补齐用结构化结果，解析失败可澄清或转人工。
 2. **读工具：** 首批提供 `getOrderSummary`、`getShipmentStatus`、`checkRefundEligibility`。服务端绑定客户身份和店铺范围，工具参数只接受明细等业务标识。限制工具次数和超时；金额、审批结果及退款状态只读可信服务。
-3. **政策检索：** 首版在 MySQL 内按已授权店铺和当前有效版本检索条款，直接引用原文，不让模型重写政策。检索为空或冲突即转人工。后续可增加批量向量化、发布管理和语义召回；召回仍须以 MySQL 的店铺和有效版本约束为准。
+3. **政策检索：** MySQL 选定已授权店铺与当前政策；RAG 切块向量化、按范围召回、让模型据引文回答，再校验引用与版本。检索为空或冲突转人工；发布管理界面仍是扩展项。
 4. **显式工作流：** Java 控制查单、查政策、确认、转人工和审批的步骤；LLM 只辅助理解、摘要和措辞。Skill 可保存客服处理流程，但不持有权限。先让本地物流接口可用，再单独增加 `mcp-shipping-server` 做远程只读工具实战；MCP 不可用时返回“物流暂不可查”，人工工单继续可用。[Spring AI 2.1.0 版本说明](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
 
 ## 7. 开发里程碑与验收
@@ -103,7 +104,7 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 | M1：业务可用 | 订单查询 → 首次提交 → 人工审批 → Worker 模拟退款 → 查到结果。测订单越权、非法流转、重复键、换键并发提交和并发审批 |
 | M2 起步：只读客服（已实现） | 调用 OpenAI Chat Completions 工具：查本人订单、退款资格和售后状态；先做单次问答，不写库 |
 | M2：会话可用（已实现） | [持久化历史、店铺人工接管、AI 互斥及模型故障回归](m2-chat.md) |
-| M3：政策问答（已实现） | [两店各两版、当前政策有出处，空检索或冲突转人工](m3-policy.md) |
+| M3：政策问答（已实现） | [切块、Ollama / Qdrant、回答引用，空检索或冲突转人工](m3-policy-rag.md) |
 | M4：异步与 MCP（已实现） | [退款崩溃恢复、超时对账与防重](m4-refund-worker.md)；[物流 MCP 独立启动和协议测试](m4-shipping-mcp.md) |
 | M5：发布与评测 | Compose 一键启动演示，CI 默认无模型密钥；交付 API 样例、架构图、问题排查和一条演示脚本 |
 

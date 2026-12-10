@@ -27,6 +27,10 @@ public class SupportPolicyService {
 
     public record Answer(String outcome, String answer, List<Citation> citations) { }
 
+    public record Corpus(long store, Version version, List<Clause> clauses, String outcome, String reason) {
+        public boolean available() { return version != null; }
+    }
+
     private static final int MAX_CLAUSES = 128;
     private static final int MAX_CITATIONS = 4;
     private final SupportPolicyMapper policies;
@@ -42,20 +46,9 @@ public class SupportPolicyService {
     // Read the version and its paragraphs from the same snapshot; publish or hand off atomically.
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Answer ask(CurrentUser user, long store, String question) {
-        if (conversations.stores(user).stream().noneMatch(option -> option.id() == store)) {
-            throw ApiProblem.missing();
-        }
-        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
-        List<Version> versions = policies.eligibleVersions(store, today);
-        if (versions.isEmpty()) return handoff(user, store, question, "NO_POLICY", "未查到该店当前有效的政策");
-        Version active = versions.getFirst();
-        if (versions.size() > 1 && active.effectiveFrom().equals(versions.get(1).effectiveFrom())) {
-            return handoff(user, store, question, "POLICY_CONFLICT", "该店有同日生效的多个政策版本");
-        }
-        List<Clause> clauses = policies.clauses(store, active.id());
-        if (clauses.size() > MAX_CLAUSES) {
-            return handoff(user, store, question, "POLICY_CONFLICT", "该店政策条款需要人工核对");
-        }
+        Corpus corpus = currentCorpus(user, store);
+        if (!corpus.available()) return handoff(user, store, question, corpus.outcome(), corpus.reason());
+        List<Clause> clauses = corpus.clauses();
 
         String query = normalize(question);
         Map<String, List<Clause>> byTopic = clauses.stream().collect(Collectors.groupingBy(
@@ -74,11 +67,54 @@ public class SupportPolicyService {
             return handoff(user, store, question, "POLICY_CONFLICT", "相关条款不能给出一致或明确的答复");
         }
         List<Citation> citations = matched.stream().map(List::getFirst)
-                .map(row -> new Citation(active.storeName(), active.title(), active.versionCode(),
-                        active.effectiveFrom(), row.sectionCode(), row.body()))
+                .map(row -> citation(corpus.version(), row))
                 .toList();
         String answer = "找到以下当前有效条款。是否符合某笔订单的退款资格，请另外查询订单。\n\n"
                 + citations.stream().map(Citation::excerpt).collect(Collectors.joining("\n\n"));
+        return save(user, question, answer, citations);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Corpus snapshot(CurrentUser user, long store) {
+        return currentCorpus(user, store);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public Answer finishRag(CurrentUser user, Corpus selected, String question, String answer, List<Citation> citations) {
+        Corpus current = currentCorpus(user, selected.store());
+        if (!current.equals(selected)) {
+            return handoff(user, selected.store(), question, "POLICY_CHANGED", "政策版本或条款已变更，旧答案未发送");
+        }
+        return save(user, question, answer + "\n\n是否符合具体订单的退款资格，请另外查询订单。", citations);
+    }
+
+    @Transactional
+    public Answer handoffRag(CurrentUser user, long store, String question, String code, String reason) {
+        return handoff(user, store, question, code, reason);
+    }
+
+    private Corpus currentCorpus(CurrentUser user, long store) {
+        if (conversations.stores(user).stream().noneMatch(option -> option.id() == store)) throw ApiProblem.missing();
+        LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+        List<Version> versions = policies.eligibleVersions(store, today);
+        if (versions.isEmpty()) return new Corpus(store, null, List.of(), "NO_POLICY", "未查到该店当前有效的政策");
+        Version active = versions.getFirst();
+        if (versions.size() > 1 && active.effectiveFrom().equals(versions.get(1).effectiveFrom())) {
+            return new Corpus(store, null, List.of(), "POLICY_CONFLICT", "该店有同日生效的多个政策版本");
+        }
+        List<Clause> clauses = policies.clauses(store, active.id());
+        if (clauses.size() > MAX_CLAUSES) {
+            return new Corpus(store, null, List.of(), "POLICY_CONFLICT", "该店政策条款需要人工核对");
+        }
+        return new Corpus(store, active, List.copyOf(clauses), null, null);
+    }
+
+    static Citation citation(Version version, Clause row) {
+        return new Citation(version.storeName(), version.title(), version.versionCode(), version.effectiveFrom(),
+                row.sectionCode(), row.body());
+    }
+
+    private Answer save(CurrentUser user, String question, String answer, List<Citation> citations) {
         String references = citations.stream().map(SupportPolicyService::source)
                 .collect(Collectors.joining("\n\n"));
         Lease lease = conversations.beginAi(user, question);

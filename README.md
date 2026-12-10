@@ -75,7 +75,7 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 
 ### M3 政策与 M4 物流、退款恢复
 
-- [政策问答](docs/m3-policy.md)：同一店铺取当前已发布并生效的版本，回答展示条款引用。无匹配或冲突转给所选店铺的人工作台；咨询不是退款资格判定。
+- [完整政策 RAG](docs/m3-policy-rag.md)：配置 Ollama、Qdrant 和聊天模型后开启 `POLICY_RAG_ENABLED=true`。只检索所选店铺的当前政策，显示引用；证据不足或冲突转人工。不开启时可用 [MySQL 摘录演示](docs/m3-policy.md)。
 - [独立物流 MCP](docs/m4-shipping-mcp.md)：在 IDEA 先跑 **Shipping MCP Server**；给后端的运行配置加 `SHIPPING_MCP_URL=http://127.0.0.1:9091/mcp`，然后问客服「帮我查 A-1001 的物流」，或者调用 `GET /api/v1/orders/1001/shipment`。服务不启动不影响普通订单、售后和人工客服。
 - [异步退款 Worker](docs/m4-refund-worker.md)：租约接管、超时后先按退款号对账、退避与幂等；仍为模拟退款。
 
