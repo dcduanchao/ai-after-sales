@@ -46,7 +46,7 @@ function createMarkdown() {
   return markdown;
 }
 
-export function createAssistant({ request, confirmRefund, formatMoney, onUnauthorized }) {
+export function createAssistant({ request, confirmRefund, formatMoney, onUnauthorized, api, write }) {
   const toggle = byId('assistant-toggle');
   const panel = byId('assistant-panel');
   const close = byId('assistant-close');
@@ -58,14 +58,35 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
   const send = byId('assistant-send');
   const stop = byId('assistant-stop');
   const download = byId('assistant-export');
+  const modeLabel = byId('assistant-mode');
+  const handoffOpen = byId('assistant-handoff-open');
+  const handoffForm = byId('assistant-handoff-form');
+  const resume = byId('assistant-resume');
+  const saved = byId('assistant-history');
+  const savedLog = byId('assistant-history-log');
+  const more = byId('assistant-history-more');
+  const humanLog = byId('assistant-human-log');
+  const roomPath = '/assistant/conversation';
   let markdown;
   let history = [];
   let active = null;
+  let enabled = false;
+  let handoffKey = null;
+  let mode = 'AI';
+  let operating = false;
+  let epoch = 0;
+  let timer;
+  let seq = 0;
+  let before = null;
+  let pagingStarted = false;
+  let serverHistory = new Map();
+  let humanSignature = '';
 
   const setOpen = (open, restoreFocus = true) => {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     if (open) {
+      void refreshHistory();
       messages.scrollTop = messages.scrollHeight;
       input.focus();
     } else if (restoreFocus && !toggle.hidden) {
@@ -73,7 +94,9 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
     }
   };
   const controls = () => {
-    send.disabled = Boolean(active);
+    send.disabled = Boolean(active) || operating;
+    handoffOpen.disabled = Boolean(active) || operating;
+    resume.disabled = operating;
     stop.hidden = !active;
     download.disabled = !history.some((turn) => turn.answer);
   };
@@ -90,6 +113,116 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
     else node.textContent = turn.answer || '正在查询…';
     if (nearBottom) messages.scrollTop = messages.scrollHeight;
   };
+
+  const messageNode = (message) => {
+    const line = document.createElement('div');
+    line.className = 'assistant-saved-message';
+    line.append(textNode('strong', ({ USER: '你', AI: '智能客服', STAFF: '人工客服' })[message.speaker] || '消息'));
+    const body = textNode('div', message.content, message.speaker === 'AI' ? 'assistant-answer' : 'assistant-saved-text');
+    if (message.speaker === 'AI') {
+      markdown ??= createMarkdown();
+      if (markdown) body.innerHTML = markdown.render(message.content);
+    }
+    line.append(body);
+    return line;
+  };
+  const addSaved = (entries, next, older) => {
+    for (const entry of entries) serverHistory.set(entry.id, entry);
+    if (older || !pagingStarted) before = next ?? null;
+    saved.hidden = serverHistory.size === 0;
+    more.hidden = !before;
+    if (saved.open) {
+      savedLog.replaceChildren(...Array.from(serverHistory.values()).sort((a, b) => a.id - b.id).map(messageNode));
+    }
+  };
+  saved.addEventListener('toggle', () => { if (saved.open) addSaved([], before, false); });
+  const displayError = (error) => {
+    if (error.status === 401) return onUnauthorized(error);
+    status.textContent = error.message || '会话暂不可用，请重试。';
+  };
+  const refreshHistory = async (cursor) => {
+    if (!enabled || panel.hidden || active || operating) return;
+    if (cursor) pagingStarted = true;
+    const version = epoch;
+    const requestId = cursor ? null : ++seq;
+    try {
+      const data = await api(roomPath + (cursor ? `?before=${encodeURIComponent(cursor)}` : ''));
+      if (!enabled || epoch !== version || (requestId !== null && requestId !== seq)) return;
+      addSaved(data.messages, data.before, Boolean(cursor));
+      if (cursor) return;
+      const changed = mode !== data.mode || handoffKey !== data.handoffKey;
+      mode = data.mode;
+      handoffKey = data.handoffKey;
+      modeLabel.textContent = ({ AI: '智能客服', WAITING: '等待人工接管（AI 已暂停）', HUMAN: '人工服务中（AI 已暂停）' })[mode];
+      handoffOpen.hidden = mode !== 'AI';
+      resume.hidden = mode === 'AI';
+      if (mode !== 'AI') handoffForm.hidden = true;
+      turns.hidden = mode !== 'AI';
+      humanLog.hidden = mode === 'AI';
+      const lines = mode === 'AI' ? [] : data.messages.filter((entry) => entry.handoffKey === handoffKey);
+      const signature = lines.map((entry) => entry.id).join(',');
+      if (changed || signature !== humanSignature) {
+        humanSignature = signature;
+        humanLog.replaceChildren(...lines.map(messageNode));
+        if (mode !== 'AI') messages.scrollTop = messages.scrollHeight;
+      }
+    } catch (error) {
+      if (enabled && version === epoch && (requestId === null || requestId === seq)) displayError(error);
+    }
+  };
+  const runHuman = async (action) => {
+    if (operating || active || !enabled) return;
+    const version = epoch;
+    operating = true;
+    ++seq;
+    controls();
+    try {
+      await action(version);
+    } catch (error) {
+      if (epoch === version) displayError(error);
+    } finally {
+      if (epoch === version) {
+        operating = false;
+        controls();
+        await refreshHistory();
+      }
+    }
+  };
+  more.addEventListener('click', () => { if (before) void refreshHistory(before); });
+  handoffOpen.addEventListener('click', () => void runHuman(async (version) => {
+    const stores = await api(roomPath + '/stores');
+    if (epoch !== version) return;
+    if (!stores.length) {
+      status.textContent = '目前没有下过单的店铺可以转人工。';
+      return;
+    }
+    const options = stores.map((store) => {
+      const option = textNode('option', store.name);
+      option.value = store.id;
+      return option;
+    });
+    handoffForm.elements.storeId.replaceChildren(...options);
+    handoffForm.hidden = false;
+    handoffForm.elements.message.focus();
+  }));
+  handoffForm.querySelector('[data-cancel]').addEventListener('click', () => { handoffForm.hidden = true; });
+  handoffForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const message = handoffForm.elements.message.value.trim();
+    if (!message) return;
+    void runHuman(async (version) => {
+      await write(roomPath + '/handoff', { json: { storeId: Number(handoffForm.elements.storeId.value), message } });
+      if (epoch !== version) return;
+      handoffForm.reset();
+      handoffForm.hidden = true;
+      saved.open = false;
+      status.textContent = '已提交给人工客服。';
+    });
+  });
+  resume.addEventListener('click', () => void runHuman(async (version) => {
+    await write(roomPath + '/resume', { json: { handoffKey } });
+    if (epoch === version) status.textContent = '已返回智能客服。';
+  }));
 
   const renderRefundConfirmation = (pair, draft) => {
     const card = document.createElement('form');
@@ -203,7 +336,17 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const question = input.value.trim();
-    if (!question || active) return;
+    if (!question || active || operating) return;
+    saved.open = false;
+    if (mode !== 'AI') {
+      const key = handoffKey;
+      await runHuman(async (version) => {
+        await write(roomPath + '/messages', { json: { handoffKey: key, message: question } });
+        if (epoch === version && input.value.trim() === question) input.value = '';
+      });
+      return;
+    }
+    ++seq;
     const controller = new AbortController();
     active = controller;
     const turn = { question, answer: '', incomplete: true };
@@ -264,16 +407,40 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
         if (!turn.answer && turn.incomplete) response.textContent = status.textContent;
         active = null;
         controls();
+        void refreshHistory();
       }
     }
   });
 
   return {
-    setEnabled(enabled) {
+    setEnabled(on) {
+      enabled = on;
+      epoch++;
+      ++seq;
+      clearInterval(timer);
+      mode = 'AI';
+      handoffKey = null;
+      operating = false;
+      before = null;
+      pagingStarted = false;
+      humanSignature = '';
+      serverHistory = new Map();
+      saved.open = true;
+      saved.hidden = true;
+      savedLog.replaceChildren();
+      humanLog.replaceChildren();
+      humanLog.hidden = true;
+      turns.hidden = false;
+      handoffForm.hidden = true;
+      handoffForm.reset();
+      handoffOpen.hidden = false;
+      resume.hidden = true;
+      modeLabel.textContent = '智能客服';
       const previous = active;
       active = null;
       previous?.abort();
       toggle.hidden = !enabled;
+      if (enabled) timer = setInterval(() => { void refreshHistory(); }, 3000);
       setOpen(false, false);
       turns.replaceChildren();
       history = [];

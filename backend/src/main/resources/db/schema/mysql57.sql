@@ -162,3 +162,30 @@ COMMIT;
 
 -- 恢复会话变量，避免再运行脚本时误导入演示数据。
 SET @after_sales_seed_demo = NULL, @after_sales_demo_now = NULL, @after_sales_demo_base = NULL;
+
+-- M2 开始：已有库只执行本区块（可重复执行），不要重跑 M0–M1 初始化。
+CREATE TABLE IF NOT EXISTS support_conversation (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '会话自增主键',
+ customer_id BIGINT NOT NULL COMMENT '客户用户主键',
+ mode VARCHAR(16) NOT NULL DEFAULT 'AI' COMMENT 'AI、WAITING 或 HUMAN',
+ store_id BIGINT NULL COMMENT '人工服务店铺主键',
+ staff_id BIGINT NULL COMMENT '已接管坐席用户主键',
+ handoff_key CHAR(36) NULL COMMENT '本轮人工会话标识',
+ ai_lease CHAR(36) NULL COMMENT '当前 AI 回复租约',
+ ai_until DATETIME(6) NULL COMMENT 'AI 租约过期时间（UTC）',
+ updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最近状态更新时间',
+ UNIQUE KEY uk_support_customer (customer_id),
+ KEY idx_support_store_queue (store_id, mode, updated_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='售后聊天会话及人工接管状态';
+
+CREATE TABLE IF NOT EXISTS support_message (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '聊天消息自增主键',
+ conversation_id BIGINT NOT NULL COMMENT '聊天会话主键',
+ handoff_key CHAR(36) NULL COMMENT '人工段标识，NULL 是仅客户可见的 AI 历史',
+ speaker VARCHAR(16) NOT NULL COMMENT '发言方 USER、AI 或 STAFF',
+ content MEDIUMTEXT NOT NULL COMMENT '消息文本',
+ created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '消息创建时间（UTC）',
+ KEY idx_support_history (conversation_id, id),
+ KEY idx_support_handoff_messages (conversation_id, handoff_key, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='售后聊天消息';
+-- M2 结束

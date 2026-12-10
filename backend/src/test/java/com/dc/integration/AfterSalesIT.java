@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.dc.common.ApiProblem;
 import com.dc.dto.AfterSaleCaseView;
+import com.dc.dto.CurrentUser;
 import com.dc.dto.OrderView;
 import com.dc.dto.RefundReceipt;
 import com.dc.service.AfterSaleService;
@@ -13,6 +14,7 @@ import com.dc.service.MockRefundGateway;
 import com.dc.service.OrderService;
 import com.dc.service.tool.CustomerSupportTools;
 import com.dc.service.RefundTransactionService;
+import com.dc.service.SupportConversationService;
 import com.dc.worker.RefundWorker;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +54,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = {
         "app.worker.enabled=false",
+        "app.ai.idle-timeout=1500ms",
         "app.auth.jwt-secret=",
         "spring.sql.init.mode=always",
         "spring.sql.init.schema-locations=classpath:db/schema/mysql57.sql",
@@ -72,6 +75,7 @@ class AfterSalesIT {
     @Autowired AfterSaleService cases;
     @Autowired OrderService orders;
     @Autowired RefundTransactionService transactions;
+    @Autowired SupportConversationService conversations;
     @Autowired MockRefundGateway gateway;
     @Autowired Clock clock;
 
@@ -125,32 +129,33 @@ class AfterSalesIT {
     @BeforeEach
     void cleanTransactions() {
         fakeOpenAi.requests.clear();
-        for (String table : List.of("audit_log", "outbox_event", "mock_refund_ledger", "refund", "idempotency_record", "after_sale_case")) {
+        sql.update("DELETE FROM AI_SESSION");
+        for (String table : List.of("support_message", "support_conversation", "audit_log", "outbox_event", "mock_refund_ledger", "refund", "idempotency_record", "after_sale_case")) {
             sql.update("DELETE FROM " + table);
         }
     }
 
     @Test
     void schemaUsesAutoIncrementIdsWithoutForeignKeysAndPreservesComments() {
-        // Spring AI manages AI_SESSION* separately from the eleven business tables.
+        // Spring AI manages AI_SESSION* separately from the thirteen business tables.
         assertEquals(3L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_TYPE LIKE '%unsigned'
                 AND ((TABLE_NAME='sales_order_item' AND COLUMN_NAME='paid_minor')
                      OR (TABLE_NAME IN ('after_sale_case','mock_refund_ledger') AND COLUMN_NAME='amount_minor'))
                 """, Long.class));
-        assertEquals(11L, sql.queryForObject("""
+        assertEquals(13L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB'
                   AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
-        assertEquals(11L, sql.queryForObject("""
+        assertEquals(13L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                   AND COLUMN_NAME='id'
                   AND COLUMN_KEY='PRI' AND EXTRA LIKE '%auto_increment%'
                 """, Long.class));
-        assertEquals(11L, sql.queryForObject("""
+        assertEquals(13L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
                 WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_NAME='PRIMARY'
                   AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
@@ -176,11 +181,11 @@ class AfterSalesIT {
     void assistantPageUsesVersionedAssetsAndRevalidatesCachedCopies() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-3")));
-        mvc.perform(get("/app.js").queryParam("v", "assistant-3")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-4")));
+        mvc.perform(get("/app.js").queryParam("v", "assistant-4")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-3")));
-        mvc.perform(get("/assistant.js").queryParam("v", "assistant-3")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-4")));
+        mvc.perform(get("/assistant.js").queryParam("v", "assistant-4")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("assistant-panel")));
     }
@@ -552,6 +557,109 @@ class AfterSalesIT {
         return mvc.perform(post(ROOT + "/assistant/refunds/confirm").contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, bearer)
                 .content(json.writeValueAsString(Map.of("confirmationToken", token, "reasonCode", reason, "remark", "本人核对后的备注"))));
+    }
+
+    @Test
+    void conversationRestoresFinalHistoryAndDoesNotExposeAnotherCustomersMessages() throws Exception {
+        String buyer = login("a1");
+        String question = "历史恢复测试 A-1001";
+        assertTrue(streamAssistant(buyer, question).contains("event:done"));
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, login("a1")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[0].content").value(question))
+                .andExpect(jsonPath("$.messages[1].content").value(org.hamcrest.Matchers.containsString("A-1001")))
+                .andExpect(jsonPath("$.messages[1].content").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("正在核实"))));
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, login("a2")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages").isEmpty());
+        mvc.perform(get(ROOT + "/assistant/conversation")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void handoffIsStoreScopedAndNeverAnswersWithAiUntilHumanFinishes() throws Exception {
+        String buyer = login("a1");
+        String staff = login("s1");
+        String otherStore = login("s2");
+        assertTrue(streamAssistant(buyer, "先前的私聊 A-1001").contains("event:done"));
+
+        chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 2, "message", "他店"))
+                .andExpect(status().isNotFound());
+        chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "给店铺看的问题"))
+                .andExpect(status().isNoContent());
+        int modelCalls = fakeOpenAi.requests.size();
+        assertTrue(streamAssistant(buyer, "人工阶段不走模型").contains("HUMAN_ACTIVE"));
+        ask(buyer, "同步入口也不能回答").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("HUMAN_ACTIVE"));
+        assertEquals(modelCalls, fakeOpenAi.requests.size());
+
+        String list = mvc.perform(get(ROOT + "/staff/conversations").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode row = json.readTree(list).path(0);
+        String key = row.path("handoffKey").asText();
+        String staffPath = "/staff/conversations/" + row.path("id").asLong() + "/" + key;
+        mvc.perform(get(ROOT + "/staff/conversations").header(HttpHeaders.AUTHORIZATION, otherStore))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        chatPost(otherStore, staffPath + "/claim", Map.of()).andExpect(status().isNotFound());
+        chatPost(staff, staffPath + "/messages", Map.of("handoffKey", key, "message", "未接管"))
+                .andExpect(status().isConflict());
+        chatPost(staff, staffPath + "/claim", Map.of()).andExpect(status().isNoContent());
+        chatPost(buyer, "/assistant/conversation/messages", Map.of("handoffKey", key, "message", "补充给人工"))
+                .andExpect(status().isNoContent());
+        chatPost(staff, staffPath + "/messages", Map.of("handoffKey", key, "message", "人工回复"))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(ROOT + staffPath).header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[0].content").value("给店铺看的问题"));
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("HUMAN"))
+                .andExpect(jsonPath("$.messages[4].content").value("人工回复"));
+        assertEquals(modelCalls, fakeOpenAi.requests.size());
+        chatPost(staff, staffPath + "/resolve", Map.of()).andExpect(status().isNoContent());
+        assertTrue(streamAssistant(buyer, "恢复后的问题 A-1001").contains("event:done"));
+        chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "第二次人工"))
+                .andExpect(status().isNoContent());
+        chatPost(staff, staffPath + "/claim", Map.of()).andExpect(status().isConflict());
+    }
+
+    @Test
+    void handoffCannotStartWhileAnAiTurnHoldsTheConversation() throws Exception {
+        String buyer = login("a1");
+        SupportConversationService.Lease lease = conversations.beginAi(new CurrentUser(11, "a1", List.of("CUSTOMER")), "活动中的请求");
+        try {
+            chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "转人工"))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CHAT_BUSY"));
+            assertTrue(streamAssistant(buyer, "重复发送").contains("CHAT_BUSY"));
+            assertTrue(fakeOpenAi.requests.isEmpty());
+        } finally {
+            conversations.abortAi(lease);
+        }
+        chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "已停止，转人工"))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void mockTimeoutAndMalformedStructuredToolOutputDoNotSaveAnAiAnswerOrLockChat() throws Exception {
+        String buyer = login("a1");
+        String timeout = streamAssistant(buyer, "M2 模型卡住");
+        assertTrue(timeout.contains("AI_TIMEOUT"));
+        assertFalse(timeout.contains("event:done"));
+        String malformed = streamAssistant(buyer, "M2 模型参数损坏");
+        assertTrue(malformed.contains("AI_TOOL_OUTPUT_INVALID"));
+        assertFalse(malformed.contains("private-invalid"));
+        assertFalse(malformed.contains("event:done"));
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[0].speaker").value("USER"))
+                .andExpect(jsonPath("$.messages[1].speaker").value("USER"));
+        assertTrue(streamAssistant(buyer, "模型恢复后继续查 A-1001").contains("event:done"));
+        chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "异常后转人工"))
+                .andExpect(status().isNoContent());
+    }
+
+    private ResultActions chatPost(String bearer, String path, Map<String, Object> data) throws Exception {
+        return mvc.perform(post(ROOT + path).header(HttpHeaders.AUTHORIZATION, bearer)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(data)));
     }
 
     private String streamAssistant(String bearer, String question) throws Exception {

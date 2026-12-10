@@ -9,16 +9,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 final class FakeOpenAi implements AutoCloseable {
     private final ObjectMapper json = new ObjectMapper();
     private final HttpServer server;
+    private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     final ConcurrentLinkedQueue<JsonNode> requests = new ConcurrentLinkedQueue<>();
 
     FakeOpenAi() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(workers);
         server.createContext("/v1/chat/completions", this::handle);
         server.start();
     }
@@ -30,21 +34,28 @@ final class FakeOpenAi implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        workers.shutdownNow();
     }
 
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
+            exchange.getResponseHeaders().set("Connection", "close");
             JsonNode request = json.readTree(exchange.getRequestBody());
             requests.add(request);
             String question = "";
             List<JsonNode> results = new ArrayList<>();
-            for (JsonNode message : request.path("messages")) {
-                String role = message.path("role").asText();
-                if ("user".equals(role)) {
-                    question = message.path("content").asText();
-                    results.clear(); // Only tool results from the current turn drive the fixture.
+            JsonNode messages = request.path("messages");
+            int current = -1;
+            for (int i = messages.size() - 1; i >= 0; i--) {
+                if ("user".equals(messages.path(i).path("role").asText())) {
+                    current = i;
+                    question = messages.path(i).path("content").asText();
+                    break;
                 }
-                if ("tool".equals(role)) results.add(json.readTree(message.path("content").asText()));
+            }
+            for (int i = current + 1; i < messages.size(); i++) {
+                JsonNode message = messages.path(i);
+                if ("tool".equals(message.path("role").asText())) results.add(json.readTree(message.path("content").asText()));
             }
             if (request.path("stream").asBoolean()) {
                 stream(exchange, question, results);
@@ -93,6 +104,22 @@ final class FakeOpenAi implements AutoCloseable {
         }
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         exchange.sendResponseHeaders(200, 0);
+        if (question.equals("M2 模型卡住")) {
+            try {
+                Thread.sleep(3000);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return;
+        }
+        if (question.equals("M2 模型参数损坏")) {
+            chunk(exchange, Map.of("role", "assistant", "tool_calls", List.of(Map.of(
+                    "index", 0, "id", "malformed", "type", "function", "function",
+                    Map.of("name", "find_my_order", "arguments", "{private-invalid")))), null);
+            chunk(exchange, Map.of(), "tool_calls");
+            event(exchange, "[DONE]");
+            return;
+        }
         if (question.startsWith("申请退款测试") || question.startsWith("跳过资格测试")) {
             String reason = question.startsWith("申请退款测试") ? "NOT_NEEDED" : "";
             if (results.isEmpty() && !question.startsWith("跳过资格测试")) {

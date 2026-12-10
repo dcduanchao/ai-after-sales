@@ -4,6 +4,7 @@ import com.dc.dto.CurrentUser;
 import com.dc.dto.AfterSaleCaseView;
 import com.dc.security.RequireRole;
 import com.dc.service.AssistantService;
+import com.dc.service.ConversationAssistant;
 import com.dc.service.AssistantRefundService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -25,10 +26,10 @@ public class AssistantController {
     public record RefundConfirmation(@NotBlank @Size(max = 2048) String confirmationToken,
                                      @NotBlank @Size(max = 50) String reasonCode, @Size(max = 1000) String remark) { }
 
-    private final AssistantService assistant;
+    private final ConversationAssistant assistant;
     private final AssistantRefundService refunds;
 
-    public AssistantController(AssistantService assistant, AssistantRefundService refunds) {
+    public AssistantController(ConversationAssistant assistant, AssistantRefundService refunds) {
         this.assistant = assistant;
         this.refunds = refunds;
     }

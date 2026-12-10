@@ -40,9 +40,9 @@
 
 测试用本地模拟 OpenAI HTTP 服务返回标准 `tool_calls`，配合真实 MySQL 校验本人数据、跨账号隔离、实际退款资格、待退款进度、调用轮数限制与上游错误响应，不需要真实 API Key。
 
-## M2 会话契约（规划）
+## M2 会话契约
 
-客户 `POST /conversations/{id}/messages` 返回 202 和 `messageId`；SSE `GET /conversations/{id}/events` 输出 `message.delta`、`message.completed`、`handoff.changed`、`error`。业务消息用持久化序号补齐，重连不重播历史 token。客服认领后用 `POST /staff/conversations/{id}/messages` 回复，仅限本店认领人。接管时停止展示流片段；模型完成回写前再次检查会话模式和当前运行标识，防止晚到的 AI 回复。
+现有 POST SSE 接口保持不变。刷新重新登录后，从 `GET /assistant/conversation?before=消息ID` 读取持久化历史，不重播历史 token。人工模式通过 API 及页面轮询同步；会话行锁和 AI 租约避免 AI 在人工处理中接单。仅本店受理人员可回复，换人工段后旧链接不能写入。参见 [M2 会话与人工接管](m2-chat.md)。
 
 ## 验收矩阵
 

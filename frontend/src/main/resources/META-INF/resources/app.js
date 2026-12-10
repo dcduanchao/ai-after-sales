@@ -1,4 +1,5 @@
-import { createAssistant } from '/assistant.js?v=assistant-3';
+import { createStaffChat } from '/staff-chat.js?v=assistant-4';
+import { createAssistant } from '/assistant.js?v=assistant-4';
 
 const prefix = '/api/v1';
 const $ = (id) => document.getElementById(id);
@@ -14,7 +15,9 @@ let pending = false;
 let refreshing = false;
 let refreshSequence = 0;
 let mutationKeys = new Map();
+const staffChat = createStaffChat({ api, write, onUnauthorized: reportError });
 const assistant = createAssistant({
+  api, write,
   request: streamAssistant,
   confirmRefund: async (details) => {
     const result = await write('/assistant/refunds/confirm', { json: details });
@@ -91,6 +94,7 @@ function setProfile(next) {
   $('customer-panel').hidden = !next?.roles.includes('CUSTOMER');
   assistant.setEnabled(Boolean(next?.roles.includes('CUSTOMER')));
   $('staff-panel').hidden = !next?.roles.includes('STAFF');
+  staffChat.setEnabled(Boolean(next?.roles.includes('STAFF')));
   $('identity').textContent = !next ? '' :
     `已登录：${next.username} · ${next.roles.map((role) => role === 'CUSTOMER' ? '客户' : role === 'STAFF' ? '客服' : role).join(' / ')}`;
   for (const container of ['order-result', 'customer-cases', 'staff-cases']) $(container).replaceChildren();

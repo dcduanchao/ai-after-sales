@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
   <title>售后工作台 · ai-after-sales</title>
-  <link rel="stylesheet" href="/styles.css?v=assistant-3">
+  <link rel="stylesheet" href="/styles.css?v=assistant-4">
   <script defer src="/vendor/markdown-it-15.0.3.min.js"></script>
-  <script src="/app.js?v=assistant-3" type="module"></script>
+  <script src="/app.js?v=assistant-4" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -66,6 +66,19 @@
       <div class="bar"><h2>本店工单</h2><button id="refresh-staff" class="secondary" type="button">刷新</button></div>
       <p class="muted">只能处理授权店铺的工单。审批时使用页面展示的最新版本。</p>
       <div id="staff-cases"></div>
+      <section class="staff-chat">
+        <h3>人工客服会话</h3>
+        <p id="staff-chat-status" role="status"></p>
+        <div id="staff-chat-queue"></div>
+        <div id="staff-chat-active" hidden>
+          <div id="staff-chat-log"></div>
+          <form id="staff-chat-form">
+            <label>回复客户<textarea name="message" required maxlength="1000"></textarea></label>
+            <button type="submit">发送人工回复</button>
+            <button id="staff-chat-resolve" type="button">结束会话，恢复 AI</button>
+          </form>
+        </div>
+      </section>
     </section>
     <footer>ai-after-sales · AI 仅查询 · 不连接向量库或真实支付</footer>
   </main>
@@ -81,6 +94,17 @@
         <button id="assistant-close" class="assistant-secondary assistant-close" type="button" aria-label="关闭客服窗口">×</button>
       </div>
     </header>
+    <div class="assistant-handoff">
+      <span id="assistant-mode" role="status">智能客服</span>
+      <button type="button" id="assistant-handoff-open" class="assistant-secondary">转人工</button>
+      <button type="button" id="assistant-resume" class="assistant-secondary" hidden>返回 AI</button>
+      <form id="assistant-handoff-form" hidden>
+        <label>联系店铺<select name="storeId" required></select></label>
+        <label>发给人工客服的问题<textarea name="message" required maxlength="1000"></textarea></label>
+        <small>该店铺仅能看到转人工后发送的消息，不会看到此前的 AI 对话。</small>
+        <div><button type="submit">确认转人工</button><button type="button" data-cancel>取消</button></div>
+      </form>
+    </div>
     <div id="assistant-messages" class="assistant-messages" role="region" aria-label="聊天记录" tabindex="0">
       <div class="assistant-welcome">
         <p>你好，我能查你的订单和售后工单。每次提问最好带上具体编号。</p>
@@ -90,6 +114,12 @@
           <button class="assistant-secondary" type="button" data-example="我的售后工单现在是什么状态？">查售后进度</button>
         </div>
       </div>
+      <details id="assistant-history" hidden>
+        <summary>已保存的聊天记录</summary>
+        <div id="assistant-history-log"></div>
+        <button type="button" class="assistant-secondary" id="assistant-history-more" hidden>加载更早消息</button>
+      </details>
+      <div id="assistant-human-log" hidden></div>
       <div id="assistant-turns"></div>
     </div>
     <form id="assistant-form" class="assistant-form">

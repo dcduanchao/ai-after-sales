@@ -20,7 +20,7 @@
 CREATE DATABASE after_sales CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-选中 `after_sales`。如果要跑本地演示，在 IDEA 的**同一个 SQL Console 会话**先执行 `SET @after_sales_seed_demo = 1;`，再运行 [mysql57.sql](backend/src/main/resources/db/schema/mysql57.sql) 全部内容。也可以把设置语句和脚本一起粘到同一个 SQL Console 执行。不开启时只建表。运行后刷新表，在列详情中可以看到中文注释。建完表后，应用平时只需要该库的读写权限。**已有表的库不要重跑建表脚本，尤其不要为了加注释删除数据。** 旧版若已经留下迁移历史表，新应用不会读取、修改或删除它；本次没有对你的库执行任何 SQL。IDEA 没有 Database 窗口时，可在 IDEA 的 Terminal 使用 MySQL 客户端执行同一文件。
+选中 `after_sales`。如果要跑本地演示，在 IDEA 的**同一个 SQL Console 会话**先执行 `SET @after_sales_seed_demo = 1;`，再运行 [mysql57.sql](backend/src/main/resources/db/schema/mysql57.sql) 全部内容。也可以把设置语句和脚本一起粘到同一个 SQL Console 执行。不开启时只建表。运行后刷新表，在列详情中可以看到中文注释。建完表后，应用平时只需要该库的读写权限。**已有表的库不要重跑全量脚本。升级 M2 时只执行同一文件末尾「M2 开始 / M2 结束」之间的两条建表语句。** 旧版若已经留下迁移历史表，新应用不会读取、修改或删除它；本次没有对你的库执行任何 SQL。IDEA 没有 Database 窗口时，可在 IDEA 的 Terminal 使用 MySQL 客户端执行同一文件。
 
 ### 3. 运行后端和前端
 
@@ -70,7 +70,7 @@ WHERE enabled = 0 AND password_hash = '!DEMO_PASSWORD_PENDING!'
 - `我想申请订单 A-1001 的商品退款，因为不再需要了`
 - `我的售后工单现在是什么状态？`
 
-网页通过 `POST /api/v1/assistant/chat/stream` 接收 SSE；原有同步入口 `POST /api/v1/assistant/chat` 仍可使用。JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。聊天窗口只显示当前页面的对话，退出或刷新会清空窗口。流式接口按登录账号读取 JDBC 会话历史（默认有效期 60 天）；同步接口仍是独立问答。客服查单不依赖 Qdrant/Ollama。已有业务表无需重建，默认的 JDBC 会话初始化会建框架内部会话表，首次运行需有相应建表权限。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。查单工具只读。流式聊天可通过 `check_refund_eligibility` 核实一条明细，然后用 `create_refund_request` 准备确认卡片。卡片列出商品明细、金额、可选原因和备注建议。模型不能提交申请；已登录的客户核对卡片并点击确认后，前端才调用 `POST /api/v1/assistant/refunds/confirm`。确认凭证只发给网页，5 分钟内有效，不能当登录令牌使用；后端会再次校验明细归属、资格和金额，并用同一凭证对应的幂等键提交。得到待审批工单不等于退款成功，仍走原有人工审批和模拟退款流程。
+网页通过 `POST /api/v1/assistant/chat/stream` 接收 SSE；原有同步入口 `POST /api/v1/assistant/chat` 仍可使用。JSON 为 `{"message":"订单 A-1001 能退款吗？"}`，随请求附带登录后的 Bearer JWT。客服角色不能调用客户助手。刷新后重新登录同一账号，在客服窗口展开「已保存的聊天记录」即可查看历史。点击「转人工」选择自己下过单的店铺；等待或人工服务期间 AI 不回答。流式模型使用已有 JDBC 上下文（默认有效期 60 天）；同步入口不读取上下文，但同样保存用户消息和最终回答。详见 [M2 会话与人工接管](docs/m2-chat.md)。客服查单不依赖 Qdrant/Ollama。已有业务表无需重建，默认的 JDBC 会话初始化会建框架内部会话表，首次运行需有相应建表权限。提问内容和本次命中的必要订单/工单数据会发送给配置的模型服务商，请勿输入密码、验证码或支付资料。查单工具只读。流式聊天可通过 `check_refund_eligibility` 核实一条明细，然后用 `create_refund_request` 准备确认卡片。卡片列出商品明细、金额、可选原因和备注建议。模型不能提交申请；已登录的客户核对卡片并点击确认后，前端才调用 `POST /api/v1/assistant/refunds/confirm`。确认凭证只发给网页，5 分钟内有效，不能当登录令牌使用；后端会再次校验明细归属、资格和金额，并用同一凭证对应的幂等键提交。得到待审批工单不等于退款成功，仍走原有人工审批和模拟退款流程。
 
 ### 在 IDEA 运行测试
 

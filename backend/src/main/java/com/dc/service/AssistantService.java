@@ -34,11 +34,16 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
 
 @Service
 public class AssistantService {
@@ -89,6 +94,8 @@ public class AssistantService {
     private final OrderService orders;
     private final AfterSaleService cases;
     private final AssistantRefundService refunds;
+    private final Duration idleTimeout;
+    private final ObjectReader toolArguments;
     private final ToolCallingManager toolManager = ToolCallingManager.builder()
             .resolutionFallbackEnabled(false)
             .toolExecutionExceptionProcessor(error -> {
@@ -99,11 +106,14 @@ public class AssistantService {
 
     public AssistantService(ObjectProvider<ChatModel> models, OrderService orders, AfterSaleService cases,
                             AssistantRefundService refunds,
+                            @Value("${app.ai.idle-timeout:120s}") Duration idleTimeout, ObjectMapper json,
                             @Qualifier("sessionAdvisors") List<Advisor> sessionAdvisors) {
         this.models = models.getIfAvailable();
         this.orders = orders;
         this.cases = cases;
         this.refunds = refunds;
+        this.idleTimeout = idleTimeout;
+        this.toolArguments = json.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.sessionAdvisors = List.copyOf(sessionAdvisors);
         this.client = this.models == null ? null : ChatClient.builder(this.models).defaultSystem(SYSTEM_PROMPT).build();
     }
@@ -128,7 +138,7 @@ public class AssistantService {
                                 .concatWith(Flux.defer(() -> streamAnswer(user, message))),
                         slot -> slots.release())
                 .subscribeOn(Schedulers.boundedElastic())
-                .timeout(Duration.ofSeconds(120))
+                .timeout(idleTimeout, Flux.error(timedOut()))
                 .onErrorResume(error -> {
                     if (error instanceof ApiProblem problem) return Flux.just(StreamEvent.error(problem));
                     logFailure(error);
@@ -159,8 +169,10 @@ public class AssistantService {
             @Override
             public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response) {
                 int round = toolRounds.incrementAndGet();
-                int calls = output(response).getToolCalls().size();
+                List<AssistantMessage.ToolCall> proposed = output(response).getToolCalls();
+                int calls = proposed.size();
                 if (round >= MAX_MODEL_ROUNDS || remainingCalls.addAndGet(-calls) < 0) throw unavailable();
+                validateToolArguments(proposed);
                 return toolManager.executeToolCalls(prompt, response);
             }
         };
@@ -223,12 +235,27 @@ public class AssistantService {
         return new Prompt(result.conversationHistory(), run.options());
     }
 
-    private static int checkTools(AssistantMessage output, Set<String> allowed, int round, int remaining) {
+    private int checkTools(AssistantMessage output, Set<String> allowed, int round, int remaining) {
         List<AssistantMessage.ToolCall> calls = output.getToolCalls();
         int left = remaining - calls.size();
         if (round == MAX_MODEL_ROUNDS - 1 || left < 0 || calls.isEmpty()
                 || calls.stream().anyMatch(call -> !allowed.contains(call.name()))) throw unavailable();
+        validateToolArguments(calls);
         return left;
+    }
+
+    private void validateToolArguments(List<AssistantMessage.ToolCall> calls) {
+        for (AssistantMessage.ToolCall call : calls) {
+            try {
+                if (call.arguments() != null) {
+                    JsonNode node = toolArguments.readValue(call.arguments());
+                    if (node != null && node.isObject()) continue;
+                }
+            } catch (tools.jackson.core.JacksonException ignored) {
+                // Do not return or log untrusted model arguments.
+            }
+            throw new ApiProblem(HttpStatus.BAD_GATEWAY, "AI_TOOL_OUTPUT_INVALID", "模型输出的工具参数格式有误，请重试或转人工");
+        }
     }
 
     private static AssistantMessage output(ChatResponse response) {
@@ -245,6 +272,10 @@ public class AssistantService {
     private static void logFailure(Throwable error) {
         // Do not log prompts, order data, provider responses, or credentials.
         LOG.warn("Customer assistant failed: {}", error.getClass().getSimpleName());
+    }
+
+    static ApiProblem timedOut() {
+        return new ApiProblem(HttpStatus.GATEWAY_TIMEOUT, "AI_TIMEOUT", "智能客服回复超时，请重试或转人工");
     }
 
     private static ApiProblem unavailable() {

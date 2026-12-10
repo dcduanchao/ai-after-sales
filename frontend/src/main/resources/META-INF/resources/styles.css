@@ -120,3 +120,15 @@ footer { font-size: .82rem; margin-top: 20px; }
 .assistant-refund-card label { display: grid; gap: .3rem; }
 .assistant-refund-card textarea, .assistant-refund-card select { width: 100%; }
 .assistant-refund-card .assistant-actions { flex-wrap: wrap; }
+
+.assistant-handoff { padding: .45rem .8rem; border-bottom: 1px solid #e2e8f0; }
+.assistant-handoff > span { font-size: .85rem; margin-right: .5rem; }
+.assistant-handoff form:not([hidden]) { display: grid; gap: .4rem; margin-top: .5rem; }
+.assistant-handoff label, .staff-chat label { display: grid; gap: .2rem; }
+.assistant-handoff textarea, .assistant-handoff select, .staff-chat textarea { width: 100%; }
+.assistant-saved-message { padding: .45rem .2rem; overflow-wrap: anywhere; }
+.assistant-saved-message p, .assistant-saved-message pre { margin: .25rem 0; }
+.assistant-saved-text { white-space: pre-wrap; }
+.staff-chat { margin-top: 1rem; border-top: 1px solid #e2e8f0; padding-top: 1rem; }
+#staff-chat-log { max-height: 18rem; overflow: auto; }
+#staff-chat-queue button { margin: .2rem; }
