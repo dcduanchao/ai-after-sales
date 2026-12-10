@@ -12,10 +12,10 @@ import org.apache.ibatis.annotations.*;
 * @Entity com.dc.entity.Refund
 */
 public interface RefundMapper extends BaseMapper<Refund> {
-    record Instruction(String refundNo, long amount, String currency) { }
+    record Instruction(String refundNo, long amount, String currency, String caseStatus) { }
 
     @Select("""
-            SELECT r.refund_no,c.amount_minor,c.currency
+            SELECT r.refund_no,c.amount_minor,c.currency,c.status
             FROM refund r JOIN after_sale_case c ON c.id=r.case_id WHERE c.id=#{id}
             """)
     Instruction instruction(@Param("id") long id);
@@ -26,6 +26,6 @@ public interface RefundMapper extends BaseMapper<Refund> {
     @Update("UPDATE refund SET status='REVIEW',last_error=#{code} WHERE case_id=#{id}")
     void review(@Param("id") long id, @Param("code") String code);
 
-    @Update("UPDATE refund SET last_error=#{code} WHERE case_id=#{id}")
+    @Update("UPDATE refund SET last_error=#{code} WHERE case_id=#{id} AND status='PENDING'")
     void lastError(@Param("id") long id, @Param("code") String code);
 }

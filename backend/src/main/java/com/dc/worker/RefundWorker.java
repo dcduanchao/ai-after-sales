@@ -1,7 +1,7 @@
 package com.dc.worker;
 
 import com.dc.dto.RefundReceipt;
-import com.dc.service.MockRefundGateway;
+import com.dc.service.RefundGateway;
 import com.dc.service.RefundTransactionService;
 import java.util.Optional;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -13,9 +13,9 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "app.worker.enabled", havingValue = "true", matchIfMissing = true)
 public class RefundWorker {
     private final RefundTransactionService transactions;
-    private final MockRefundGateway gateway;
+    private final RefundGateway gateway;
 
-    public RefundWorker(RefundTransactionService transactions, MockRefundGateway gateway) {
+    public RefundWorker(RefundTransactionService transactions, RefundGateway gateway) {
         this.transactions = transactions;
         this.gateway = gateway;
     }

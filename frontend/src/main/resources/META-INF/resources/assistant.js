@@ -59,6 +59,8 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
   const stop = byId('assistant-stop');
   const download = byId('assistant-export');
   const modeLabel = byId('assistant-mode');
+  const policyOpen = byId('assistant-policy-open');
+  const policyForm = byId('assistant-policy-form');
   const handoffOpen = byId('assistant-handoff-open');
   const handoffForm = byId('assistant-handoff-form');
   const resume = byId('assistant-resume');
@@ -96,6 +98,8 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
   const controls = () => {
     send.disabled = Boolean(active) || operating;
     handoffOpen.disabled = Boolean(active) || operating;
+    policyOpen.disabled = Boolean(active) || operating;
+    policyForm.querySelector('button[type=submit]').disabled = Boolean(active) || operating;
     resume.disabled = operating;
     stop.hidden = !active;
     download.disabled = !history.some((turn) => turn.answer);
@@ -155,8 +159,9 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
       handoffKey = data.handoffKey;
       modeLabel.textContent = ({ AI: '智能客服', WAITING: '等待人工接管（AI 已暂停）', HUMAN: '人工服务中（AI 已暂停）' })[mode];
       handoffOpen.hidden = mode !== 'AI';
+      policyOpen.hidden = mode !== 'AI';
       resume.hidden = mode === 'AI';
-      if (mode !== 'AI') handoffForm.hidden = true;
+      if (mode !== 'AI') handoffForm.hidden = policyForm.hidden = true;
       turns.hidden = mode !== 'AI';
       humanLog.hidden = mode === 'AI';
       const lines = mode === 'AI' ? [] : data.messages.filter((entry) => entry.handoffKey === handoffKey);
@@ -189,21 +194,69 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
     }
   };
   more.addEventListener('click', () => { if (before) void refreshHistory(before); });
-  handoffOpen.addEventListener('click', () => void runHuman(async (version) => {
+  const chooseStore = async (target, bodyField, emptyText, version) => {
     const stores = await api(roomPath + '/stores');
-    if (epoch !== version) return;
+    if (epoch !== version) return false;
     if (!stores.length) {
-      status.textContent = '目前没有下过单的店铺可以转人工。';
-      return;
+      status.textContent = emptyText;
+      return false;
     }
     const options = stores.map((store) => {
       const option = textNode('option', store.name);
       option.value = store.id;
       return option;
     });
-    handoffForm.elements.storeId.replaceChildren(...options);
-    handoffForm.hidden = false;
-    handoffForm.elements.message.focus();
+    target.elements.storeId.replaceChildren(...options);
+    target.hidden = false;
+    target.elements[bodyField].focus();
+    return true;
+  };
+  policyOpen.addEventListener('click', () => void runHuman(async (version) => {
+    if (await chooseStore(policyForm, 'question', '目前没有下过单的店铺可以查询政策。', version)) {
+      handoffForm.hidden = true;
+    }
+  }));
+  policyForm.querySelector('[data-cancel]').addEventListener('click', () => { policyForm.hidden = true; });
+  policyForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const question = policyForm.elements.question.value.trim();
+    const storeId = Number(policyForm.elements.storeId.value);
+    if (!question || !storeId || mode !== 'AI') return;
+    void runHuman(async (version) => {
+      const result = await write('/assistant/policies/ask', { json: { storeId, question } });
+      if (epoch !== version) return;
+      policyForm.reset();
+      policyForm.hidden = true;
+      if (result.outcome !== 'ANSWERED') {
+        status.textContent = result.answer;
+        return;
+      }
+      const sources = result.citations.map((c) =>
+        `${c.storeName} · ${c.title} · ${c.version} · ${c.section} · 生效 ${c.effectiveFrom}`);
+      const pair = document.createElement('article');
+      pair.className = 'assistant-turn';
+      const response = textNode('div', result.answer, 'assistant-saved-text');
+      pair.append(textNode('p', question, 'assistant-question'), response);
+      result.citations.forEach((citation, index) => {
+        const detail = document.createElement('details');
+        detail.append(textNode('summary', `来源：${sources[index]}`), textNode('p', citation.excerpt));
+        pair.append(detail);
+      });
+      history.push({ question, answer: result.answer + '\n\n来源：\n\n' + sources.join('\n\n'), incomplete: false });
+      turns.append(pair);
+      if (history.length > MAX_TURNS) {
+        history.shift();
+        turns.firstElementChild.remove();
+      }
+      saved.open = false;
+      status.textContent = '已查询当前店铺政策。';
+      messages.scrollTop = messages.scrollHeight;
+    });
+  });
+  handoffOpen.addEventListener('click', () => void runHuman(async (version) => {
+    if (await chooseStore(handoffForm, 'message', '目前没有下过单的店铺可以转人工。', version)) {
+      policyForm.hidden = true;
+    }
   }));
   handoffForm.querySelector('[data-cancel]').addEventListener('click', () => { handoffForm.hidden = true; });
   handoffForm.addEventListener('submit', (event) => {
@@ -433,6 +486,9 @@ export function createAssistant({ request, confirmRefund, formatMoney, onUnautho
       turns.hidden = false;
       handoffForm.hidden = true;
       handoffForm.reset();
+      policyForm.hidden = true;
+      policyForm.reset();
+      policyOpen.hidden = false;
       handoffOpen.hidden = false;
       resume.hidden = true;
       modeLabel.textContent = '智能客服';

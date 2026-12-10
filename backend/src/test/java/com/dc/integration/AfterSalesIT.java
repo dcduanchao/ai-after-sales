@@ -11,6 +11,7 @@ import com.dc.dto.OrderView;
 import com.dc.dto.RefundReceipt;
 import com.dc.service.AfterSaleService;
 import com.dc.service.MockRefundGateway;
+import com.dc.service.RefundGateway;
 import com.dc.service.OrderService;
 import com.dc.service.tool.CustomerSupportTools;
 import com.dc.service.RefundTransactionService;
@@ -19,6 +20,9 @@ import com.dc.worker.RefundWorker;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.util.Optional;
+import java.sql.Timestamp;
+import org.springframework.dao.QueryTimeoutException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -137,25 +141,25 @@ class AfterSalesIT {
 
     @Test
     void schemaUsesAutoIncrementIdsWithoutForeignKeysAndPreservesComments() {
-        // Spring AI manages AI_SESSION* separately from the thirteen business tables.
+        // Spring AI manages AI_SESSION* separately from the fifteen business tables.
         assertEquals(3L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_TYPE LIKE '%unsigned'
                 AND ((TABLE_NAME='sales_order_item' AND COLUMN_NAME='paid_minor')
                      OR (TABLE_NAME IN ('after_sale_case','mock_refund_ledger') AND COLUMN_NAME='amount_minor'))
                 """, Long.class));
-        assertEquals(13L, sql.queryForObject("""
+        assertEquals(15L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB'
                   AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                 """, Long.class));
-        assertEquals(13L, sql.queryForObject("""
+        assertEquals(15L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA=DATABASE() AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
                   AND COLUMN_NAME='id'
                   AND COLUMN_KEY='PRI' AND EXTRA LIKE '%auto_increment%'
                 """, Long.class));
-        assertEquals(13L, sql.queryForObject("""
+        assertEquals(15L, sql.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
                 WHERE TABLE_SCHEMA=DATABASE() AND CONSTRAINT_NAME='PRIMARY'
                   AND LOWER(TABLE_NAME) NOT IN ('ai_session','ai_session_index','ai_session_event')
@@ -181,11 +185,11 @@ class AfterSalesIT {
     void assistantPageUsesVersionedAssetsAndRevalidatesCachedCopies() throws Exception {
         mvc.perform(get("/index.html")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-4")));
-        mvc.perform(get("/app.js").queryParam("v", "assistant-4")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js?v=assistant-5")));
+        mvc.perform(get("/app.js").queryParam("v", "assistant-5")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-4")));
-        mvc.perform(get("/assistant.js").queryParam("v", "assistant-4")).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/assistant.js?v=assistant-5")));
+        mvc.perform(get("/assistant.js").queryParam("v", "assistant-5")).andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-cache"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("assistant-panel")));
     }
@@ -249,7 +253,7 @@ class AfterSalesIT {
             CustomerSupportTools.Result<List<CustomerSupportTools.OrderSummary>> recent =
                     new CustomerSupportTools("a2", orders, cases).recentOrders();
             assertEquals("OK", recent.status());
-            assertEquals(List.of(1002L), recent.data().stream().map(CustomerSupportTools.OrderSummary::id).toList());
+            assertEquals(Set.of(1002L, 1004L), recent.data().stream().map(CustomerSupportTools.OrderSummary::id).collect(java.util.stream.Collectors.toSet()));
         } finally {
             sql.update("DELETE FROM sales_order_item WHERE id=10012");
         }
@@ -341,6 +345,128 @@ class AfterSalesIT {
     }
 
     @Test
+    void crashBeforeProviderCallReclaimsAndSettles() {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        RefundTransactionService.Job crashed = transactions.claim().orElseThrow();
+        assertEquals(0, count("mock_refund_ledger"));
+
+        RefundWorker worker = new RefundWorker(transactions, gateway);
+        worker.tick();
+        assertEquals("REFUND_PENDING", cases.findMine("a1", id).status());
+
+        sql.update("UPDATE outbox_event SET lease_until=? WHERE id=?", Timestamp.from(clock.instant()), crashed.eventId());
+        worker.tick();
+
+        assertEquals("REFUNDED", cases.findMine("a1", id).status());
+        assertEquals(1, count("mock_refund_ledger"));
+    }
+
+    @Test
+    void providerTimeoutAfterCommitReconcilesWithoutResending() {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+        RefundGateway lostResponse = new RefundGateway() {
+            @Override
+            public Optional<RefundReceipt> lookup(String refundNo) {
+                return gateway.lookup(refundNo);
+            }
+
+            @Override
+            public RefundReceipt execute(String refundNo, long amount, String currency) {
+                sends.incrementAndGet();
+                gateway.execute(refundNo, amount, currency);
+                throw new QueryTimeoutException("simulated response timeout after provider commit");
+            }
+        };
+        RefundWorker worker = new RefundWorker(transactions, lostResponse);
+
+        worker.tick();
+        assertEquals("REFUND_PENDING", cases.findMine("a1", id).status());
+        assertEquals(1, count("mock_refund_ledger"));
+        assertEquals("READY", sql.queryForObject("SELECT status FROM outbox_event WHERE event_type='RefundRequested'", String.class));
+        assertEquals(Timestamp.from(clock.instant().plusSeconds(2)), sql.queryForObject(
+                "SELECT next_attempt_at FROM outbox_event WHERE event_type='RefundRequested'", Timestamp.class));
+
+        worker.tick();
+        assertEquals("REFUND_PENDING", cases.findMine("a1", id).status());
+        makeRefundRetryDue();
+
+        worker.tick();
+        assertEquals("REFUNDED", cases.findMine("a1", id).status());
+        assertEquals(1, sends.get());
+        assertEquals(1, count("mock_refund_ledger"));
+    }
+
+    @Test
+    void exhaustedRefundDoesOneLastLookupAndRoutesUnknownResultToReview() {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        java.util.concurrent.atomic.AtomicInteger lookups = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+        RefundGateway alwaysTimesOut = new RefundGateway() {
+            @Override
+            public Optional<RefundReceipt> lookup(String refundNo) {
+                lookups.incrementAndGet();
+                return Optional.empty();
+            }
+
+            @Override
+            public RefundReceipt execute(String refundNo, long amount, String currency) {
+                sends.incrementAndGet();
+                throw new QueryTimeoutException("simulated provider timeout");
+            }
+        };
+        RefundWorker worker = new RefundWorker(transactions, alwaysTimesOut);
+        for (int attempt = 1; attempt <= RefundTransactionService.MAX_ATTEMPTS; attempt++) {
+            makeRefundRetryDue();
+            worker.tick();
+            assertEquals("REFUND_PENDING", cases.findMine("a1", id).status());
+        }
+        makeRefundRetryDue();
+        worker.tick();
+        worker.tick();
+
+        assertEquals("REFUND_REVIEW", cases.findMine("a1", id).status());
+        assertEquals(RefundTransactionService.MAX_ATTEMPTS + 1, lookups.get());
+        assertEquals(RefundTransactionService.MAX_ATTEMPTS, sends.get());
+        assertEquals(0, count("mock_refund_ledger"));
+        assertEquals("RETRY_EXHAUSTED", sql.queryForObject("SELECT last_error FROM refund WHERE case_id=?", String.class, id));
+    }
+
+    @Test
+    void duplicateEventsShareIdempotentProviderResultAndOneTerminalTransition() {
+        long id = start().id();
+        cases.decide("s1", id, "APPROVE", 0, null);
+        sql.update("""
+                INSERT INTO outbox_event (aggregate_id, event_type, aggregate_version, status, next_attempt_at)
+                VALUES (?, 'RefundRequested', 2, 'READY', ?), (?, 'RefundRequested', 3, 'READY', ?)
+                """, id, Timestamp.from(clock.instant()), id, Timestamp.from(clock.instant()));
+        RefundTransactionService.Job first = transactions.claim().orElseThrow();
+        RefundTransactionService.Job duplicate = transactions.claim().orElseThrow();
+        assertEquals(first.refundNo(), duplicate.refundNo());
+
+        RefundReceipt receipt = gateway.execute(first.refundNo(), first.amount(), first.currency());
+        RefundReceipt duplicateReceipt = gateway.execute(duplicate.refundNo(), duplicate.amount(), duplicate.currency());
+        transactions.complete(first, receipt);
+        transactions.complete(duplicate, duplicateReceipt);
+        new RefundWorker(transactions, gateway).tick();
+
+        assertEquals(receipt.reference(), duplicateReceipt.reference());
+        assertEquals("REFUNDED", cases.findMine("a1", id).status());
+        assertEquals(1, count("mock_refund_ledger"));
+        assertEquals(1, sql.queryForObject("SELECT COUNT(*) FROM audit_log WHERE state_after='REFUNDED'", Integer.class));
+        assertEquals(1, sql.queryForObject("SELECT COUNT(*) FROM outbox_event WHERE event_type='RefundSucceeded'", Integer.class));
+        assertEquals(3, sql.queryForObject("SELECT COUNT(*) FROM outbox_event WHERE event_type='RefundRequested' AND status='DONE'", Integer.class));
+    }
+
+    private void makeRefundRetryDue() {
+        sql.update("UPDATE outbox_event SET next_attempt_at=? WHERE event_type='RefundRequested'",
+                Timestamp.from(clock.instant()));
+    }
+
+    @Test
     void rejectsInvalidCredentialsAndInvalidTokensWithoutSession() throws Exception {
         mvc.perform(post(ROOT + "/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"a1\",\"password\":\"incorrect\"}"))
@@ -390,7 +516,7 @@ class AfterSalesIT {
             assertFalse(fn.path("parameters").path("properties").has("username"));
             assertFalse(fn.path("parameters").path("properties").has("userId"));
         }
-        assertEquals(Set.of("find_my_order", "find_my_all_order", "check_refund_eligibility", "find_my_after_sale", "list_my_recent_after_sales"), tools);
+        assertEquals(Set.of("find_my_order", "find_my_all_order", "check_refund_eligibility", "find_my_after_sale", "list_my_recent_after_sales", "find_my_shipment"), tools);
         assertEquals(0, count("after_sale_case"));
         assertEquals(0, count("refund"));
     }
@@ -620,6 +746,120 @@ class AfterSalesIT {
         chatPost(buyer, "/assistant/conversation/handoff", Map.of("storeId", 1, "message", "第二次人工"))
                 .andExpect(status().isNoContent());
         chatPost(staff, staffPath + "/claim", Map.of()).andExpect(status().isConflict());
+    }
+
+    @Test
+    void policyLookupCitesOnlyTheSelectedStoreAndCurrentVersion() throws Exception {
+        String buyer = login("a2");
+        String question = "无理由退货期限是多久？";
+        askPolicy(buyer, 1, question).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("ANSWERED"))
+                .andExpect(jsonPath("$.answer").value(org.hamcrest.Matchers.containsString("7 个自然日")))
+                .andExpect(jsonPath("$.citations.length()").value(1))
+                .andExpect(jsonPath("$.citations[0].storeName").value("店铺 A"))
+                .andExpect(jsonPath("$.citations[0].title").value("售后服务政策（演示）"))
+                .andExpect(jsonPath("$.citations[0].version").value("A-v2"))
+                .andExpect(jsonPath("$.citations[0].section").value("§1 退货期限"))
+                .andExpect(jsonPath("$.citations[0].effectiveFrom").value("2026-11-01"))
+                .andExpect(jsonPath("$.citations[0].excerpt").value(org.hamcrest.Matchers.containsString("7 个自然日")));
+        MvcResult other = askPolicy(buyer, 2, question).andExpect(status().isOk())
+                .andExpect(jsonPath("$.citations.length()").value(1))
+                .andExpect(jsonPath("$.citations[0].storeName").value("店铺 B"))
+                .andExpect(jsonPath("$.citations[0].version").value("B-v2"))
+                .andExpect(jsonPath("$.answer").value(org.hamcrest.Matchers.containsString("15 个自然日")))
+                .andReturn();
+        String body = other.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(body.contains("店铺 A"));
+        assertFalse(body.contains("B-v1"));
+        assertFalse(body.contains("5 个自然日内可申请无理由退货。"));
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("AI"))
+                .andExpect(jsonPath("$.messages[1].content").value(org.hamcrest.Matchers.containsString("A-v2")))
+                .andExpect(jsonPath("$.messages[3].content").value(org.hamcrest.Matchers.containsString("B-v2")));
+        askPolicy(login("a1"), 2, question).andExpect(status().isNotFound());
+        askPolicy(login("s2"), 2, question).andExpect(status().isForbidden());
+        assertEquals(0, fakeOpenAi.requests.size());
+    }
+
+    @Test
+    void emptyPolicyDoesNotFallBackToOlderOrOtherStoreAndSwitchesToScopedHumanQueue() throws Exception {
+        String buyer = login("a2");
+        String question = "退货运费谁承担？"; // B-v1 and A-v2 have answers; B-v2 does not.
+        askPolicy(buyer, 2, question).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("NO_POLICY"))
+                .andExpect(jsonPath("$.citations").isEmpty());
+        expectPolicyHandoff(buyer, 2, question);
+        askPolicy(buyer, 1, "退货期限？").andExpect(status().isConflict());
+        assertEquals(0, fakeOpenAi.requests.size());
+    }
+
+    @Test
+    void competingPolicyClausesAndSimultaneousActiveVersionsHandOffWithoutQuotingEither() throws Exception {
+        String question = "无理由退货期限是多久？";
+        String buyerA = login("a1");
+        sql.update("""
+                INSERT INTO support_policy_clause(version_id,topic_code,section_code,keywords,body)
+                SELECT id,'RETURN_WINDOW','临时条款','退货时限','矛盾限制：一律不可退。'
+                FROM support_policy_version WHERE store_id=1 AND version_code='A-v2'
+                """);
+        try {
+            askPolicy(buyerA, 1, question).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("POLICY_CONFLICT"))
+                    .andExpect(jsonPath("$.citations").isEmpty())
+                    .andExpect(jsonPath("$.answer").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("不可退"))));
+            expectPolicyHandoff(buyerA, 1, question);
+        } finally {
+            sql.update("DELETE FROM support_policy_clause WHERE section_code='临时条款'");
+        }
+
+        String buyerB = login("a2");
+        sql.update("""
+                INSERT INTO support_policy_version(store_id,version_code,title,effective_from,published)
+                VALUES(2,'B-conflicting', '重复生效的政策','2026-11-01',TRUE)
+                """);
+        try {
+            askPolicy(buyerB, 2, question).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("POLICY_CONFLICT"))
+                    .andExpect(jsonPath("$.citations").isEmpty());
+            expectPolicyHandoff(buyerB, 2, question);
+        } finally {
+            sql.update("DELETE FROM support_policy_version WHERE store_id=2 AND version_code='B-conflicting'");
+        }
+    }
+
+    @Test
+    void unpublishedAndFuturePolicyVersionsAreNeverSelected() throws Exception {
+        sql.update("""
+                INSERT INTO support_policy_version(store_id,version_code,title,effective_from,published) VALUES
+                (1,'A-draft','未发布稿','2026-12-01',FALSE),
+                (1,'A-future','未来版本','2036-12-01',TRUE)
+                """);
+        try {
+            askPolicy(login("a1"), 1, "退货期限？").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.citations[0].version").value("A-v2"));
+        } finally {
+            sql.update("DELETE FROM support_policy_version WHERE store_id=1 AND version_code IN ('A-draft','A-future')");
+        }
+    }
+
+    private ResultActions askPolicy(String auth, long store, String question) throws Exception {
+        return chatPost(auth, "/assistant/policies/ask", Map.of("storeId", store, "question", question));
+    }
+
+    private void expectPolicyHandoff(String buyer, int store, String question) throws Exception {
+        mvc.perform(get(ROOT + "/assistant/conversation").header(HttpHeaders.AUTHORIZATION, buyer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("WAITING"))
+                .andExpect(jsonPath("$.messages[0].content").value(question));
+        String staff = login("s" + store);
+        MvcResult result = mvc.perform(get(ROOT + "/staff/conversations").header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].storeId").value(store)).andReturn();
+        JsonNode row = json.readTree(result.getResponse().getContentAsString()).get(0);
+        String path = ROOT + "/staff/conversations/" + row.path("id").asLong() + "/" + row.path("handoffKey").asText();
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, staff))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(1))
+                .andExpect(jsonPath("$.messages[0].content").value(question));
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, login("s" + (3 - store))))
+                .andExpect(status().isNotFound());
     }
 
     @Test

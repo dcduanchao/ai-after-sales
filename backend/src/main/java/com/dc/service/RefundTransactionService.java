@@ -9,12 +9,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RefundTransactionService {
+    private static final Logger LOG = LoggerFactory.getLogger(RefundTransactionService.class);
     public static final int MAX_ATTEMPTS = 5;
     public record Job(long eventId, long caseId, String refundNo, long amount, String currency, int attempt, String lease) { }
 
@@ -43,6 +46,12 @@ public class RefundTransactionService {
         int attempt = next.attempts() + 1;
         outbox.claim(lease, now.plusSeconds(30), attempt, next.eventId());
         RefundMapper.Instruction instruction = refunds.instruction(next.caseId());
+        if (instruction == null || !"REFUND_PENDING".equals(instruction.caseStatus())) {
+            boolean terminal = instruction != null && isTerminal(instruction.caseStatus());
+            outbox.finishLease(next.eventId(), lease, terminal ? "DONE" : "REVIEW");
+            if (!terminal) LOG.warn("Refund outbox event {} has no pending instruction", next.eventId());
+            return Optional.empty();
+        }
         return Optional.of(new Job(next.eventId(), next.caseId(), instruction.refundNo(),
                 instruction.amount(), instruction.currency(), attempt, lease));
     }
@@ -54,7 +63,7 @@ public class RefundTransactionService {
             return;
         }
         if (!finishLease(job, "DONE")) return;
-        setCase(job, "REFUNDED");
+        if (!transitionCase(job, "REFUNDED")) return;
         refunds.succeeded(job.caseId(), receipt.reference());
         AfterSaleCaseView state = cases.view(job.caseId());
         cases.audit(job.caseId(), null, "REFUND_PENDING", "REFUNDED", null);
@@ -71,7 +80,7 @@ public class RefundTransactionService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void review(Job job, String code) {
         if (!finishLease(job, "REVIEW")) return;
-        setCase(job, "REFUND_REVIEW");
+        if (!transitionCase(job, "REFUND_REVIEW")) return;
         refunds.review(job.caseId(), code);
         AfterSaleCaseView state = cases.view(job.caseId());
         cases.audit(job.caseId(), null, "REFUND_PENDING", "REFUND_REVIEW", code);
@@ -82,7 +91,15 @@ public class RefundTransactionService {
         return outbox.finishLease(job.eventId(), job.lease(), state) == 1;
     }
 
-    private void setCase(Job job, String state) {
-        if (caseMapper.setCase(job.caseId(), state) != 1) throw new IllegalStateException("Refund case is not pending");
+    private boolean transitionCase(Job job, String state) {
+        if (caseMapper.setCase(job.caseId(), state) == 1) return true;
+        // Another delivery of this business refund may have finished first.
+        AfterSaleCaseView current = caseMapper.view(job.caseId());
+        if (current != null && isTerminal(current.status())) return false;
+        throw new IllegalStateException("Refund case is not pending");
+    }
+
+    private static boolean isTerminal(String status) {
+        return "REFUNDED".equals(status) || "REFUND_REVIEW".equals(status);
     }
 }

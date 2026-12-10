@@ -10,11 +10,11 @@
 - **客服：** 接管本店会话、查看授权范围内的订单、审批或拒绝工单；拒绝要填写原因。
 - **管理员：** 管理账号角色、店铺范围和政策版本，不默认兼任审批人。
 - **首版约束：** 只做已签收订单、按订单明细整行退款、原路模拟退款；同一明细同一时间只允许一张活跃工单。退款资格以 Java 规则及业务数据为准，不采用模型对政策的解释作为判定。需要寄回、部分退款、多次退款和真实支付都延后。
-- **前端：** Vue 3 或简单网页均可，首版只做客户聊天与售后详情页、客服工作台。账号数据用种子脚本；政策上传先用管理 API。不做商城、支付接入、全渠道客服或多 Agent。
+- **前端：** Vue 3 或简单网页均可，首版只做客户聊天与售后详情页、客服工作台。账号数据用种子脚本；政策上传管理 API 属于后续扩展；M3 先用 MySQL 初始化可复现的版本和条款。不做商城、支付接入、全渠道客服或多 Agent。
 
 ## 2. 架构与代码目录
 
-JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用，按 `controller / service / dao / entity` 分包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。到 RAG 阶段再加入 Ollama Embedding 与 Qdrant；不先引入 Redis、MQ 或工作流引擎。
+JDK 21、Spring Boot 4.2.0、Spring AI 2.1.0、Spring MVC。后端先用一个 Maven 应用，按 `controller / service / dao / entity` 分包。MySQL + 带注释的手动初始化 SQL 存业务数据，Spring MVC 拦截器校验 JWT 与角色；MySQL Outbox 和定时任务负责异步处理。M3 基线先用可离线复现的店铺政策检索；Ollama Embedding 与 Qdrant 是后续语义检索增强，不是启动依赖。不先引入 Redis、MQ 或工作流引擎。
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,8 @@ flowchart LR
     API --> Agent["Spring AI Agent"]
     Agent --> Business
     Agent --> Knowledge["知识库检索"]
-    Knowledge --> Qdrant["Qdrant"]
+    Knowledge --> DB
+    Agent --> Shipping["独立物流 MCP（可选）"]
     Business --> DB["MySQL"]
     DB --> Worker["Outbox Worker"]
     Worker --> Refund["模拟退款网关"]
@@ -34,9 +35,9 @@ flowchart LR
 | 登录与授权 | JWT 签发、请求验签、用户角色和店铺范围 |
 | 订单 | 订单归属、明细、签收状态和已付金额 |
 | 售后 | 资格校验、工单状态机、人工审批和异步退款 |
-| 会话（后续） | 消息、SSE、人工接管；保存用户可见的聊天记录 |
-| 知识库（后续） | 政策版本、摄取、索引、检索过滤和引用 |
-| Agent（后续） | ChatClient、Advisor、Session Memory、意图识别、只读工具和回退 |
+| 会话 | 消息、SSE、人工接管；保存用户可见的聊天记录 |
+| 知识库 | 政策版本、摄取、索引、检索过滤和引用 |
+| Agent | ChatClient、Advisor、Session Memory、意图识别、只读工具和回退 |
 
 上表是业务边界，不是包名。请求走 `controller → service → dao`，业务规则和事务留在 `service`，表映射放 `entity`，跨层数据用 `dto`。JWT、配置、异步任务与统一异常分别放 `security / config / worker / common`。业务代码不依赖 Spring AI；先复用 `my-ai-agent` 里已学过的模式，不把教学仓库整体作为依赖。
 
@@ -62,7 +63,7 @@ flowchart LR
 | `idempotency_record` | 账号、操作、键的联合唯一；存请求摘要、结果引用，和业务变更在同一事务内提交 |
 | `outbox_event / audit_log` | 事件 ID、聚合 ID、事件类型、状态、领取租约、重试次数、下次执行时间；审计含操作者、状态前后值及 `trace_id` |
 | `support_conversation / support_message` | 店铺、客户、负责人、会话模式；消息有来源、序号；客户端消息 ID 在会话内唯一；工单可关联会话 |
-| `policy_document / policy_version` | 店铺、类目、政策文本、版本、生效期、索引状态和校验值。Qdrant 向量带版本 ID、chunk ID 与出处；MySQL 控制哪些版本可检索 |
+| `support_policy_version / support_policy_clause` | 店铺、版本、生效日、发布状态和可引用条款；MySQL 决定本轮可用版本与出处 |
 
 业务消息、工单和审计长期独立保存；Spring AI Session 是模型上下文，不作为用户可见记录或退款证据。金额用整数最小单位，数据库时间统一 UTC。退款窗口规则集中在 Java，使用可注入的 `Clock` 测试边界。
 
@@ -82,7 +83,8 @@ flowchart LR
 | `POST /conversations`、`POST /conversations/{id}/messages` | 创建会话；消息接收返回 `202` 与消息 ID，使用 `clientMessageId` 去重 |
 | `GET /conversations/{id}/events`、`GET /conversations/{id}/messages` | SSE 更新与历史回查；页面重连先补已持久化消息，不承诺重播每个 token |
 | `POST /conversations/{id}/handoff`、`POST /staff/conversations/{id}/claim` | 转人工、客服认领；认领用条件更新防止两人抢到同一会话。认领人可用员工消息接口回复 |
-| `POST /admin/policies`、`POST /admin/policies/{id}/publish` | 上传与发布；索引完成前不切换到新版本 |
+| `POST /assistant/policies/ask` | 指定本人下过单的店铺，问当前有效政策，有出处或转人工 |
+| `GET /orders/{id}/shipment` | 校验本人订单后调用可选的独立物流 MCP；停服返回物流暂不可查 |
 
 SSE 事件建议 `message.delta / message.completed / handoff.changed / error`。每个会话同一时刻只允许一条 AI 回复在生成。转人工时切换会话模式；已在运行的模型回复即使晚到，也要在持久化前校验模式，不能插到人工回复后面。
 
@@ -90,7 +92,7 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 
 1. **会话与可观测性：** 用 ChatClient + Session Advisor；自定义 Advisor 记录任务 trace、模型耗时和工具调用结果类别，不记录原始敏感参数。业务 Chat Stream 由 SSE 推送；输入补齐用结构化结果，解析失败可澄清或转人工。
 2. **读工具：** 首批提供 `getOrderSummary`、`getShipmentStatus`、`checkRefundEligibility`。服务端绑定客户身份和店铺范围，工具参数只接受明细等业务标识。限制工具次数和超时；金额、审批结果及退款状态只读可信服务。
-3. **RAG：** 做文本摄取、切块和批量向量化；检索前由应用绑定店铺、类目及相关版本。引用返回文档标题、版本与段落。检索为空或政策冲突时不承诺退款；把检索文本视为资料而非指令。政策变更先建索引，校验后再激活；首版不做复杂 reranker。
+3. **政策检索：** 首版在 MySQL 内按已授权店铺和当前有效版本检索条款，直接引用原文，不让模型重写政策。检索为空或冲突即转人工。后续可增加批量向量化、发布管理和语义召回；召回仍须以 MySQL 的店铺和有效版本约束为准。
 4. **显式工作流：** Java 控制查单、查政策、确认、转人工和审批的步骤；LLM 只辅助理解、摘要和措辞。Skill 可保存客服处理流程，但不持有权限。先让本地物流接口可用，再单独增加 `mcp-shipping-server` 做远程只读工具实战；MCP 不可用时返回“物流暂不可查”，人工工单继续可用。[Spring AI 2.1.0 版本说明](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/)
 
 ## 7. 开发里程碑与验收
@@ -101,8 +103,8 @@ SSE 事件建议 `message.delta / message.completed / handoff.changed / error`�
 | M1：业务可用 | 订单查询 → 首次提交 → 人工审批 → Worker 模拟退款 → 查到结果。测订单越权、非法流转、重复键、换键并发提交和并发审批 |
 | M2 起步：只读客服（已实现） | 调用 OpenAI Chat Completions 工具：查本人订单、退款资格和售后状态；先做单次问答，不写库 |
 | M2：会话可用（已实现） | [持久化历史、店铺人工接管、AI 互斥及模型故障回归](m2-chat.md) |
-| M3：政策问答 | 两家店、两版政策可复现；答案可核对出处，旧版本和他店政策不串；空检索与冲突转人工 |
-| M4：异步与 MCP | Worker 崩溃和超时可重试或对账，重复事件不重复退款；独立物流 MCP 可单独跑协议测试 |
+| M3：政策问答（已实现） | [两店各两版、当前政策有出处，空检索或冲突转人工](m3-policy.md) |
+| M4：异步与 MCP（已实现） | [退款崩溃恢复、超时对账与防重](m4-refund-worker.md)；[物流 MCP 独立启动和协议测试](m4-shipping-mcp.md) |
 | M5：发布与评测 | Compose 一键启动演示，CI 默认无模型密钥；交付 API 样例、架构图、问题排查和一条演示脚本 |
 
 **测试分层：** JUnit 规则单测；MockMvc 测授权和接口契约；Testcontainers + MySQL 测真实事务、唯一约束、并发和崩溃恢复；模型及向量联调用独立 profile 和测试集合，不连正在使用的 Qdrant。固定一组约 30 条合成客服案例，人工标记预期动作、引用及是否应转人工，至少包含跨店读取、无证据、恶意文档指令、模型超时及退款超时。安全与正确性用例必须全通过；首字延迟 P95、工具失败率、转人工率先测基线，不先承诺目标。AI 独立率按会话去重，仅计有明确完成证据且无人工接管的会话，出现 COLLAB 归非独立，未完成单列。

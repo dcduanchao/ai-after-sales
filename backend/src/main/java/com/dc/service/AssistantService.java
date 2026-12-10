@@ -4,6 +4,7 @@ import com.dc.common.ApiProblem;
 import com.dc.dto.CurrentUser;
 import com.dc.service.tool.CustomerSupportTools;
 import com.dc.service.tool.RefundRequestTool;
+import com.dc.service.tool.ShipmentTool;
 
 import java.time.Duration;
 import java.util.Arrays;
@@ -51,11 +52,14 @@ public class AssistantService {
     private static final int MAX_MODEL_ROUNDS = 4;
     private static final int MAX_TOOL_CALLS = 6;
     private static final String SYSTEM_PROMPT = """
-            你是电商售后系统的中文客服助手。只回答订单查询、售后状态和退款规则。
+            你是电商售后系统的中文客服助手。只回答订单查询、物流、售后状态和退款规则。
             涉及特定订单、明细、工单或实付金额时，先调用本轮提供的只读工具；没有成功的工具结果就不要编造，工具返回前不要先输出结论。没给订单号且明确要列出最近订单时，使用 find_my_all_order。
             用户问某笔订单能否退时，先查询订单，拿商品明细ID查实际退款资格；有多个商品时询问要退哪件。
             找不到或无权访问时统一说“未找到该记录”，不要猜测其他客户的信息。没给订单号时请用户补充；AMBIGUOUS_REFERENCE 表示请提供订单 ID。
-            退款窗口从签收起算，未满 %d 天且实付大于零，也不能已有活跃申请或已退款。
+            问当前物流时调用 find_my_shipment；SHIPPING_UNAVAILABLE 明确说明“物流暂不可查”，
+            NO_TRACKING 说明没有物流记录。物流是演示数据，不推测到达时间，不用历史会话代替本轮查证。
+            问店铺具体政策或出处时，请用户使用「查店铺政策」并选择店铺，不要依据模型记忆或用下述退款资格规则替代店铺政策。
+            本系统的模拟退款窗口从签收起算，未满 %d 天且实付大于零，也不能已有活跃申请或已退款。
             订单能否退以 check_refund_eligibility 结果为准。eligible=true 只表示可以申请，不等于审批通过。
             SUBMITTED 是待审批，REFUND_PENDING 是审批通过后待处理，REFUNDED 是已完成模拟退款，
             REJECTED 是已拒绝，REFUND_REVIEW 是待人工核查。最小货币单位换算后再说明金额。
@@ -94,6 +98,7 @@ public class AssistantService {
     private final OrderService orders;
     private final AfterSaleService cases;
     private final AssistantRefundService refunds;
+    private final ShipmentService shipments;
     private final Duration idleTimeout;
     private final ObjectReader toolArguments;
     private final ToolCallingManager toolManager = ToolCallingManager.builder()
@@ -105,13 +110,14 @@ public class AssistantService {
     private final Semaphore slots = new Semaphore(8);
 
     public AssistantService(ObjectProvider<ChatModel> models, OrderService orders, AfterSaleService cases,
-                            AssistantRefundService refunds,
+                            AssistantRefundService refunds, ShipmentService shipments,
                             @Value("${app.ai.idle-timeout:120s}") Duration idleTimeout, ObjectMapper json,
                             @Qualifier("sessionAdvisors") List<Advisor> sessionAdvisors) {
         this.models = models.getIfAvailable();
         this.orders = orders;
         this.cases = cases;
         this.refunds = refunds;
+        this.shipments = shipments;
         this.idleTimeout = idleTimeout;
         this.toolArguments = json.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         this.sessionAdvisors = List.copyOf(sessionAdvisors);
@@ -181,7 +187,7 @@ public class AssistantService {
                 .advisors(sessionAdvisors)
                 .advisors(SessionAdvisors.session(user.username()))
                 .advisors(ToolCallingAdvisor.builder().toolCallingManager(streamingManager).build())
-                .tools(tools, refundRequest)
+                .tools(tools, refundRequest, new ShipmentTool(user.username(), shipments))
                 .stream()
                 .content()
                 .filter(text -> !text.isEmpty())
@@ -208,7 +214,8 @@ public class AssistantService {
     }
 
     private Run prepare(ChatModel model, String username, String message) {
-        ToolCallback[] tools = ToolCallbacks.from(new CustomerSupportTools(username, orders, cases));
+        ToolCallback[] tools = ToolCallbacks.from(new CustomerSupportTools(username, orders, cases),
+                new ShipmentTool(username, shipments));
         Set<String> allowed = Arrays.stream(tools).map(tool -> tool.getToolDefinition().name()).collect(Collectors.toSet());
         // Spring AI 2.1 uses the supplied OpenAI options as-is. Copy configured defaults first.
         if (!(model.getOptions() instanceof OpenAiChatOptions defaults)) throw unavailable();

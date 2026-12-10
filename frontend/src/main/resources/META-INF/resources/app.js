@@ -1,5 +1,5 @@
 import { createStaffChat } from '/staff-chat.js?v=assistant-4';
-import { createAssistant } from '/assistant.js?v=assistant-4';
+import { createAssistant } from '/assistant.js?v=assistant-5';
 
 const prefix = '/api/v1';
 const $ = (id) => document.getElementById(id);

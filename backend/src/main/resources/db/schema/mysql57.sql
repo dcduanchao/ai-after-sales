@@ -160,9 +160,6 @@ WHERE @after_sales_seed_demo = 1;
 
 COMMIT;
 
--- 恢复会话变量，避免再运行脚本时误导入演示数据。
-SET @after_sales_seed_demo = NULL, @after_sales_demo_now = NULL, @after_sales_demo_base = NULL;
-
 -- M2 开始：已有库只执行本区块（可重复执行），不要重跑 M0–M1 初始化。
 CREATE TABLE IF NOT EXISTS support_conversation (
  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '会话自增主键',
@@ -189,3 +186,91 @@ CREATE TABLE IF NOT EXISTS support_message (
  KEY idx_support_handoff_messages (conversation_id, handoff_key, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='售后聊天消息';
 -- M2 结束
+
+-- M3 开始：已有 M2 库可以只执行本区块（可重复执行）。
+-- 专用演示库如需补充两店政策和 B 店演示订单，请先在同一会话 SET @after_sales_seed_demo = 1;
+SET @after_sales_seed_demo = COALESCE(@after_sales_seed_demo, 0);
+
+CREATE TABLE IF NOT EXISTS support_policy_version (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '政策版本自增主键',
+ store_id BIGINT NOT NULL COMMENT '发布店铺主键',
+ version_code VARCHAR(40) NOT NULL COMMENT '店内版本标识，发布后不可复用',
+ title VARCHAR(120) NOT NULL COMMENT '政策文档标题',
+ effective_from DATE NOT NULL COMMENT '政策生效日期（UTC）',
+ published BOOLEAN NOT NULL DEFAULT FALSE COMMENT '是否已发布；草稿永不参与自动问答',
+ UNIQUE KEY uk_policy_store_version (store_id, version_code),
+ KEY idx_policy_effective (store_id, published, effective_from, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='店铺售后政策版本';
+
+CREATE TABLE IF NOT EXISTS support_policy_clause (
+ id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '政策条款自增主键',
+ version_id BIGINT NOT NULL COMMENT '所属政策版本主键',
+ topic_code VARCHAR(40) NOT NULL COMMENT '互斥条款主题，同范围同结论时使用相同主题编码',
+ section_code VARCHAR(40) NOT NULL COMMENT '供引用核查的章节编号',
+ keywords VARCHAR(300) NOT NULL COMMENT '用竖线分隔的检索关键词',
+ body VARCHAR(1000) NOT NULL COMMENT '政策条款原文',
+ UNIQUE KEY uk_policy_version_section (version_id, section_code),
+ KEY idx_policy_version_topic (version_id, topic_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='售后政策分段及关键词';
+
+START TRANSACTION;
+
+-- a1 仍只允许 A 店；a2 的 B 店订单使两个店铺的演示可在同一会话中复现。
+INSERT INTO sales_order (store_id, buyer_id, order_no, created_at)
+SELECT s.id, u.id, 'B-1004', DATE_SUB(COALESCE(@after_sales_demo_now, CURRENT_TIMESTAMP(6)), INTERVAL 10 DAY)
+FROM store s JOIN app_user u ON u.id=12 AND u.username='a2'
+WHERE @after_sales_seed_demo = 1 AND s.id=2 AND s.name='店铺 B'
+  AND NOT EXISTS (SELECT 1 FROM sales_order o WHERE o.store_id=s.id AND o.order_no='B-1004');
+
+INSERT INTO sales_order_item (order_id, product_name, paid_minor, currency, signed_at)
+SELECT o.id, '台灯', 6900, 'CNY', DATE_SUB(COALESCE(@after_sales_demo_now, CURRENT_TIMESTAMP(6)), INTERVAL 3 DAY)
+FROM sales_order o JOIN store s ON s.id=o.store_id AND s.id=2 AND s.name='店铺 B'
+JOIN app_user u ON u.id=o.buyer_id AND u.id=12 AND u.username='a2'
+WHERE @after_sales_seed_demo = 1 AND o.order_no='B-1004'
+  AND NOT EXISTS (SELECT 1 FROM sales_order_item i WHERE i.order_id=o.id);
+
+INSERT INTO support_policy_version (store_id, version_code, title, effective_from, published)
+SELECT s.id, demo.version_code, '售后服务政策（演示）', demo.effective_from, TRUE
+FROM (
+ SELECT 1 AS store_id, '店铺 A' AS store_name, 'A-v1' AS version_code, '2026-10-01' AS effective_from
+ UNION ALL SELECT 1, '店铺 A', 'A-v2', '2026-11-01'
+ UNION ALL SELECT 2, '店铺 B', 'B-v1', '2026-10-01'
+ UNION ALL SELECT 2, '店铺 B', 'B-v2', '2026-11-01'
+) demo JOIN store s ON s.id=demo.store_id AND s.name=demo.store_name
+WHERE @after_sales_seed_demo = 1 AND NOT EXISTS (
+ SELECT 1 FROM support_policy_version v WHERE v.store_id=s.id AND v.version_code=demo.version_code);
+
+INSERT INTO support_policy_clause (version_id, topic_code, section_code, keywords, body)
+SELECT v.id, demo.topic_code, demo.section_code, demo.keywords, demo.body
+FROM (
+ SELECT 1 AS store_id, 'A-v1' AS version_code, 'RETURN_WINDOW' AS topic_code, '§1 退货期限' AS section_code,
+        '退货期限|退货时限|几天内退|多少天内退|多久能退货|多久可以退货|无理由退货' AS keywords,
+        '店铺 A 旧版示例：普通商品自签收之日起 10 个自然日内可申请无理由退货。' AS body
+ UNION ALL SELECT 1, 'A-v2', 'RETURN_WINDOW', '§1 退货期限',
+        '退货期限|退货时限|几天内退|多少天内退|多久能退货|多久可以退货|无理由退货',
+        '店铺 A 当前示例：普通商品自签收之日起 7 个自然日内可申请无理由退货，以商品与订单实际资格为准。'
+ UNION ALL SELECT 2, 'B-v1', 'RETURN_WINDOW', '§1 退货期限',
+        '退货期限|退货时限|几天内退|多少天内退|多久能退货|多久可以退货|无理由退货',
+        '店铺 B 旧版示例：普通商品自签收之日起 5 个自然日内可申请无理由退货。'
+ UNION ALL SELECT 2, 'B-v2', 'RETURN_WINDOW', '§1 退货期限',
+        '退货期限|退货时限|几天内退|多少天内退|多久能退货|多久可以退货|无理由退货',
+        '店铺 B 当前示例：普通商品自签收之日起 15 个自然日内可申请无理由退货，以商品与订单实际资格为准。'
+ UNION ALL SELECT 1, 'A-v1', 'RETURN_SHIPPING', '§2 退回运费',
+        '退货运费|退回运费|运费谁承担|寄回运费',
+        '店铺 A 旧版示例：退回运费由店铺与客户另行协商。'
+ UNION ALL SELECT 1, 'A-v2', 'RETURN_SHIPPING', '§2 退回运费',
+        '退货运费|退回运费|运费谁承担|寄回运费',
+        '店铺 A 当前示例：非质量问题的退回运费通常由客户承担，有运费保障的以订单页面为准。'
+ UNION ALL SELECT 2, 'B-v1', 'RETURN_SHIPPING', '§2 退回运费',
+        '退货运费|退回运费|运费谁承担|寄回运费',
+        '店铺 B 旧版示例：退回运费由客户自行承担。'
+) demo JOIN support_policy_version v ON v.store_id=demo.store_id AND v.version_code=demo.version_code
+JOIN store s ON s.id=v.store_id AND ((s.id=1 AND s.name='店铺 A') OR (s.id=2 AND s.name='店铺 B'))
+WHERE @after_sales_seed_demo = 1 AND NOT EXISTS (
+ SELECT 1 FROM support_policy_clause c WHERE c.version_id=v.id AND c.section_code=demo.section_code);
+
+COMMIT;
+
+-- 恢复会话变量，避免再运行脚本时误导入演示数据。
+SET @after_sales_seed_demo = NULL, @after_sales_demo_now = NULL, @after_sales_demo_base = NULL;
+-- M3 结束

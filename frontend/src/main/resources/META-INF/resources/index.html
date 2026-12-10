@@ -6,9 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="电商售后客服系统 M0–M1 模拟退款演示">
   <title>售后工作台 · ai-after-sales</title>
-  <link rel="stylesheet" href="/styles.css?v=assistant-4">
+  <link rel="stylesheet" href="/styles.css?v=assistant-5">
   <script defer src="/vendor/markdown-it-15.0.3.min.js"></script>
-  <script src="/app.js?v=assistant-4" type="module"></script>
+  <script src="/app.js?v=assistant-5" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -80,7 +80,7 @@
         </div>
       </section>
     </section>
-    <footer>ai-after-sales · AI 仅查询 · 不连接向量库或真实支付</footer>
+    <footer>ai-after-sales · AI 仅查询 · 不连接真实支付</footer>
   </main>
   <button id="assistant-toggle" class="assistant-toggle" type="button" aria-controls="assistant-panel" aria-expanded="false" hidden>
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11.5a7.8 7.8 0 0 1-8 7.5 9 9 0 0 1-2.6-.4L5 20l1-3.4a7.1 7.1 0 0 1-2-5.1A7.8 7.8 0 0 1 12 4a7.8 7.8 0 0 1 8 7.5Z"/><path d="M8 11.5h8"/></svg>
@@ -88,7 +88,7 @@
   </button>
   <section id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title" hidden>
     <header class="assistant-header">
-      <div><h2 id="assistant-title">智能售后客服</h2><p>查询订单、申请退款和查看售后进度</p></div>
+      <div><h2 id="assistant-title">智能售后客服</h2><p>查订单、退款、售后进度和店铺政策</p></div>
       <div class="assistant-actions">
         <button id="assistant-export" class="assistant-secondary" type="button" disabled>下载 Markdown</button>
         <button id="assistant-close" class="assistant-secondary assistant-close" type="button" aria-label="关闭客服窗口">×</button>
@@ -96,8 +96,15 @@
     </header>
     <div class="assistant-handoff">
       <span id="assistant-mode" role="status">智能客服</span>
+      <button type="button" id="assistant-policy-open" class="assistant-secondary">查店铺政策</button>
       <button type="button" id="assistant-handoff-open" class="assistant-secondary">转人工</button>
       <button type="button" id="assistant-resume" class="assistant-secondary" hidden>返回 AI</button>
+      <form id="assistant-policy-form" hidden>
+        <label>查询店铺<select name="storeId" required></select></label>
+        <label>政策问题<textarea name="question" required maxlength="1000" placeholder="例如：无理由退货期限是多久？"></textarea></label>
+        <small>仅查询该店正在生效的版本。找不到可靠条款时，本次问题会转给该店人工。</small>
+        <div><button type="submit">查询政策</button><button type="button" data-cancel>取消</button></div>
+      </form>
       <form id="assistant-handoff-form" hidden>
         <label>联系店铺<select name="storeId" required></select></label>
         <label>发给人工客服的问题<textarea name="message" required maxlength="1000"></textarea></label>

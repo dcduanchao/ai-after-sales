@@ -12,12 +12,13 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-public class MockRefundGateway {
+public class MockRefundGateway implements RefundGateway {
     private final MockRefundLedgerMapper ledger;
     private final Clock clock;
     public MockRefundGateway(MockRefundLedgerMapper ledger, Clock clock) { this.ledger = ledger; this.clock = clock; }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 10)
     public RefundReceipt execute(String number, long amount, String currency) {
         if (amount <= 0) throw new IllegalArgumentException("Refund amount must be positive");
         ledger.record(number, amount, currency, "SIM-" + UUID.randomUUID(), clock.instant());
@@ -26,6 +27,8 @@ public class MockRefundGateway {
         return receipt;
     }
 
+    @Override
+    @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW, timeout = 10)
     public Optional<RefundReceipt> lookup(String number) {
         MockRefundLedger receipt = ledger.selectOne(Wrappers.<MockRefundLedger>lambdaQuery()
                 .eq(MockRefundLedger::getRefundNo, number));

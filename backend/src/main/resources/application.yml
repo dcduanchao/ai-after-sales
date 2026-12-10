@@ -31,6 +31,8 @@ management:
 app:
   auth:
     jwt-secret: ${JWT_SECRET}
+  shipping:
+    mcp-url: ${SHIPPING_MCP_URL:}
   worker:
     enabled: true
     delay-ms: 500
